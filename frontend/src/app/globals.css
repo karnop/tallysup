@@ -1,1 +1,26 @@
 @import "tailwindcss";
+
+@theme inline {
+  --color-brand: var(--ts-brand);
+  --color-brand-hover: var(--ts-brand-hover);
+  --color-brand-fg: var(--ts-brand-fg);
+  --color-accent: var(--ts-accent);
+  --color-accent-hover: var(--ts-accent-hover);
+  --color-accent-soft: var(--ts-accent-soft);
+  --color-accent-text: var(--ts-accent-text);
+  --color-surface-page: var(--ts-surface-page);
+  --color-surface-card: var(--ts-surface-card);
+  --color-surface-muted: var(--ts-surface-muted);
+  --color-border-subtle: var(--ts-border-subtle);
+  --color-text-primary: var(--ts-text-primary);
+  --color-text-muted: var(--ts-text-muted);
+  --color-danger: var(--ts-danger);
+  --color-danger-soft: var(--ts-danger-soft);
+  --color-danger-border: var(--ts-danger-border);
+  --color-danger-text: var(--ts-danger-text);
+  --color-warning: var(--ts-warning);
+  --color-warning-soft: var(--ts-warning-soft);
+  --color-warning-text: var(--ts-warning-text);
+  --color-showcase: var(--ts-showcase-bg);
+  --color-showcase-border: var(--ts-showcase-border);
+}

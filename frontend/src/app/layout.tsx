@@ -1,15 +1,22 @@
 import type { Metadata } from "next";
+import { themeCSSVars } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "TallySup — HDFC PDF to TallyPrime XML",
-  description: "Convert HDFC Bank statement PDFs into TallyPrime-ready accounting vouchers.",
+  title: "TallySup — Bank Statement PDF to TallyPrime XML",
+  description:
+    "Convert Indian bank statement PDFs into TallyPrime-ready accounting vouchers in seconds.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body suppressHydrationWarning className="bg-slate-50 text-slate-900 antialiased">{children}</body>
+    <html lang="en" style={themeCSSVars()} suppressHydrationWarning>
+      <body
+        suppressHydrationWarning
+        className="bg-surface-page text-text-primary antialiased"
+      >
+        {children}
+      </body>
     </html>
   );
 }

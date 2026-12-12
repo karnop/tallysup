@@ -1,4 +1,6 @@
-export const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+import { API_BASE } from "./config";
+
+export { API_BASE };
 
 const TOKEN_KEY = "tallysup_token";
 
