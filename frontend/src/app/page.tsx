@@ -1,6 +1,14 @@
 "use client";
 
-import { useState, FormEvent } from "react";
+import { useState, useEffect, FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import {
+  API_BASE,
+  AuthUser,
+  authHeaders,
+  clearToken,
+  fetchCurrentUser,
+} from "@/lib/auth";
 
 interface TxRow {
   id: number;
@@ -25,8 +33,6 @@ interface ParseSummary {
   opening_balance: string;
   closing_balance: string;
 }
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 
 function toPaise(raw: string): number {
   const cleaned = raw.replace(/[^0-9.-]/g, "");
@@ -112,6 +118,10 @@ function recompute(
 }
 
 export default function HomePage() {
+  const router = useRouter();
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+
   const [file, setFile] = useState<File | null>(null);
   const [password, setPassword] = useState("");
   const [bankLedger, setBankLedger] = useState("HDFC Bank");
@@ -124,6 +134,27 @@ export default function HomePage() {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [debugLogs, setDebugLogs] = useState<string[]>([]);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchCurrentUser().then((u) => {
+      if (!mounted) return;
+      if (!u) {
+        router.replace("/login");
+        return;
+      }
+      setUser(u);
+      setAuthChecking(false);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [router]);
+
+  function handleLogout() {
+    clearToken();
+    router.replace("/login");
+  }
 
   async function handleParse(e: FormEvent) {
     e.preventDefault();
@@ -142,8 +173,13 @@ export default function HomePage() {
 
       const res = await fetch(`${API_BASE}/parse`, {
         method: "POST",
+        headers: authHeaders(),
         body: form,
       });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
       const data = await res.json();
       if (!res.ok) {
         setError(data.message || "Failed to parse PDF.");
@@ -196,13 +232,17 @@ export default function HomePage() {
     try {
       const res = await fetch(`${API_BASE}/export-xml`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           bank_ledger_name: bankLedger.trim() || "HDFC Bank",
           educational_mode: educationalMode,
           rows: activeRows,
         }),
       });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         setError(errData.message || "Failed to export Tally XML.");
@@ -226,17 +266,41 @@ export default function HomePage() {
 
   const allIncluded = rows.length > 0 && rows.every((r) => r.included);
 
+  if (authChecking) {
+    return (
+      <main className="flex min-h-screen items-center justify-center">
+        <div className="text-sm text-slate-500">Loading TallySup...</div>
+      </main>
+    );
+  }
+
   return (
     <main className="mx-auto max-w-7xl px-4 py-8">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            TallySup — Bank Statement PDF to TallyPrime XML
+            TallySup
           </h1>
           <p className="text-sm text-slate-500">
             Upload a digital bank statement PDF, verify balances, edit any field inline, and download TallyPrime XML.
           </p>
         </div>
+
+        {user && (
+          <div className="flex items-center gap-3">
+            <div className="text-right">
+              <div className="text-sm font-semibold text-slate-800">{user.name}</div>
+              <div className="text-xs text-slate-500">{user.email}</div>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+            >
+              Logout
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Upload Card */}
