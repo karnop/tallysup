@@ -1,0 +1,34 @@
+# Bank statements & generated XML exports (keep PII out of git!)
+data/
+*.pdf
+*_tally.xml
+
+# Environment & secrets
+.env
+.env*.local
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Go
+*.exe
+*.out
+backend/server
+backend/tallysup-backend
+
+# Next.js / Node
+node_modules/
+.next/
+out/
+npm-debug.log*
+*.tsbuildinfo
+
+# OS & Editors
+.DS_Store
+.vscode/
+.idea/
+*.swp
