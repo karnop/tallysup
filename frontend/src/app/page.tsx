@@ -29,7 +29,7 @@ export default function RootPage() {
   if (checking) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-surface-page">
-        <div className="text-sm text-text-muted">Loading TallySup...</div>
+        <div className="text-sm text-text-muted">Loading Lekha Desk...</div>
       </main>
     );
   }

@@ -45,17 +45,33 @@ func main() {
 	if err := ruleRepo.EnsureIndexes(ctx); err != nil {
 		log.Fatalf("[main] failed to ensure rule indexes: %v", err)
 	}
+	waRepo := repository.NewWhatsAppRepository(db)
+	if err := waRepo.EnsureIndexes(ctx); err != nil {
+		log.Fatalf("[main] failed to ensure whatsapp indexes: %v", err)
+	}
 
 	// Resolvers
 	authRes := resolver.NewAuthResolver(userRepo, jwtSecret)
 	statementRes := resolver.NewStatementResolver(stmtRepo, ruleRepo)
 	ruleRes := resolver.NewRuleResolver(ruleRepo)
+	waCfg := resolver.WhatsAppConfig{
+		VerifyToken:   os.Getenv("WA_VERIFY_TOKEN"),
+		AccessToken:   os.Getenv("WA_ACCESS_TOKEN"),
+		PhoneNumberID: os.Getenv("WA_PHONE_NUMBER_ID"),
+		AppSecret:     os.Getenv("WA_APP_SECRET"),
+		BotNumber:     os.Getenv("WA_BOT_NUMBER"),
+		AppPublicURL:  os.Getenv("APP_PUBLIC_URL"),
+	}
+	if waCfg.AppSecret == "" {
+		log.Println("[main] WA_APP_SECRET not set — WhatsApp webhook signature check disabled (local dev)")
+	}
+	waRes := resolver.NewWhatsAppResolver(waCfg, waRepo, statementRes)
 
 	// API Server
-	srv := api.NewServer(db, authRes, statementRes, ruleRes, frontendOrigin)
+	srv := api.NewServer(db, authRes, statementRes, ruleRes, waRes, frontendOrigin)
 
 	addr := ":" + port
-	log.Printf("TallySup Go backend listening on http://localhost%s", addr)
+	log.Printf("Lekha Desk Go backend listening on http://localhost%s", addr)
 	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {
 		log.Fatal(err)
 	}

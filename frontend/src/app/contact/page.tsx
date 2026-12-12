@@ -12,7 +12,7 @@ export default function ContactPage() {
             Email Support
           </div>
           <div className="mt-2 text-sm font-semibold text-text-primary">
-            support@tallysup.in
+            support@lekhadesk.in
           </div>
           <p className="mt-1 text-xs text-text-muted">
             Update with your official email address before launch.

@@ -4,7 +4,7 @@ export default function TermsPage() {
   return (
     <InfoPageLayout
       title="Terms of Service"
-      subtitle="Usage terms for TallySup."
+      subtitle="Usage terms for Lekha Desk."
     >
       <div className="space-y-5 text-sm leading-relaxed text-text-muted">
         <section>
@@ -12,7 +12,7 @@ export default function TermsPage() {
             1. Accounting Verification Responsibility
           </h2>
           <p className="mt-1.5">
-            TallySup provides automated extraction, running-balance verification,
+            Lekha Desk provides automated extraction, running-balance verification,
             and TallyPrime XML generation to accelerate bookkeeping. Chartered
             Accountants and users remain responsible for reviewing ledger mappings
             and balances before final filing.

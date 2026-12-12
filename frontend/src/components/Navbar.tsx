@@ -7,8 +7,10 @@ interface NavbarProps {
   user: AuthUser;
   activeFilename?: string;
   sidebarOpen: boolean;
+  waLinked: boolean;
   onToggleSidebar: () => void;
   onOpenUpload: () => void;
+  onOpenWhatsApp: () => void;
   onLogout: () => void;
 }
 
@@ -16,8 +18,10 @@ export function Navbar({
   user,
   activeFilename,
   sidebarOpen,
+  waLinked,
   onToggleSidebar,
   onOpenUpload,
+  onOpenWhatsApp,
   onLogout,
 }: NavbarProps) {
   return (
@@ -35,10 +39,10 @@ export function Navbar({
 
           <div className="flex items-center gap-2">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-xs font-bold text-brand-fg">
-              T
+              L
             </span>
             <span className="text-base font-bold tracking-tight text-text-primary">
-              TallySup
+              Lekha Desk
             </span>
           </div>
 
@@ -52,7 +56,20 @@ export function Navbar({
           )}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onOpenWhatsApp}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-card px-3 py-1.5 text-xs font-semibold text-text-primary transition hover:bg-surface-muted"
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                waLinked ? "bg-accent" : "bg-text-muted/40"
+              }`}
+            />
+            WhatsApp
+          </button>
+
           <button
             type="button"
             onClick={onOpenUpload}

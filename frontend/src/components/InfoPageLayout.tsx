@@ -14,10 +14,10 @@ export function InfoPageLayout({ title, subtitle, children }: InfoPageLayoutProp
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4">
           <Link href="/" className="flex items-center gap-2.5">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-bold text-brand-fg">
-              T
+              L
             </span>
             <span className="text-lg font-bold tracking-tight text-text-primary">
-              TallySup
+              Lekha Desk
             </span>
           </Link>
           <div className="flex items-center gap-3">

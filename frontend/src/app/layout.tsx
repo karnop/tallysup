@@ -3,7 +3,7 @@ import { themeCSSVars } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "TallySup — Bank Statement PDF to TallyPrime XML",
+  title: "Lekha Desk — Bank Statement PDF to TallyPrime XML",
   description:
     "Convert Indian bank statement PDFs into TallyPrime-ready accounting vouchers in seconds.",
 };

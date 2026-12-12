@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 
 /**
- * Single source of truth for TallySup brand colors.
+ * Single source of truth for Lekha Desk brand colors.
  * Change any hex code here to re-theme the entire app in one click.
  */
 export const THEME = {

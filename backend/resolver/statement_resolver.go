@@ -154,8 +154,11 @@ var (
 	nonAmountChar = regexp.MustCompile(`[^0-9.\-]`)
 )
 
-func (r *StatementResolver) ParsePDF(ctx context.Context, userID string, pdfReader io.Reader, filename, password string) (*StatementDTO, *AppError) {
+func (r *StatementResolver) ParsePDF(ctx context.Context, userID, source string, pdfReader io.Reader, filename, password string) (*StatementDTO, *AppError) {
 	start := time.Now()
+	if source == "" {
+		source = "web"
+	}
 
 	tmpFile, err := os.CreateTemp("", "tallysup-*.pdf")
 	if err != nil {
@@ -313,7 +316,7 @@ func (r *StatementResolver) ParsePDF(ctx context.Context, userID string, pdfRead
 
 	stmt := &repository.Statement{
 		UserID:         userID,
-		Source:         "web",
+		Source:         source,
 		Filename:       filename,
 		BankLedgerName: "HDFC Bank",
 		Status:         "needs_review",

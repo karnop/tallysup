@@ -8,12 +8,12 @@ export const API_BASE =
 export const DEMO_VIDEOS = {
   en: {
     label: "English",
-    title: "TallySup Demo (English)",
+    title: "Lekha Desk Demo (English)",
     youtubeId: "M7lc1UVf-VE",
   },
   hi: {
     label: "हिन्दी",
-    title: "TallySup Demo (Hindi)",
+    title: "Lekha Desk Demo (Hindi)",
     youtubeId: "ysz5S6PUM-U",
   },
 } as const;

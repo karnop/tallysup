@@ -9,10 +9,10 @@ export function Footer() {
           <div>
             <Link href="/" className="inline-flex items-center gap-2">
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-xs font-bold text-brand-fg">
-                T
+                L
               </span>
               <span className="text-base font-bold tracking-tight text-text-primary">
-                TallySup
+                Lekha Desk
               </span>
             </Link>
             <p className="mt-3 text-xs leading-relaxed text-text-muted">
@@ -87,7 +87,7 @@ export function Footer() {
         </div>
 
         <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-6 text-xs text-text-muted">
-          <span>© {new Date().getFullYear()} TallySup. All rights reserved.</span>
+          <span>© {new Date().getFullYear()} Lekha Desk. All rights reserved.</span>
           <span>Made for Indian CAs &amp; Accounting Firms</span>
         </div>
       </div>

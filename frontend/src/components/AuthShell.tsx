@@ -15,10 +15,10 @@ export function AuthShell({ title, subtitle, children, footer }: AuthShellProps)
         <div>
           <Link href="/" className="inline-flex items-center gap-2.5">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-sm font-bold text-brand-fg">
-              T
+              L
             </span>
             <span className="text-lg font-bold tracking-tight text-white">
-              TallySup
+              Lekha Desk
             </span>
           </Link>
         </div>
@@ -89,9 +89,9 @@ export function AuthShell({ title, subtitle, children, footer }: AuthShellProps)
         <div className="flex items-center justify-between">
           <Link href="/" className="inline-flex items-center gap-2 lg:invisible">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-xs font-bold text-brand-fg">
-              T
+              L
             </span>
-            <span className="text-base font-bold text-text-primary">TallySup</span>
+            <span className="text-base font-bold text-text-primary">Lekha Desk</span>
           </Link>
           <Link
             href="/home"

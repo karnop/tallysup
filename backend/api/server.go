@@ -14,10 +14,18 @@ type Server struct {
 	authRes        *resolver.AuthResolver
 	statementRes   *resolver.StatementResolver
 	ruleRes        *resolver.RuleResolver
+	waRes          *resolver.WhatsAppResolver
 	frontendOrigin string
 }
 
-func NewServer(db *repository.DB, authRes *resolver.AuthResolver, statementRes *resolver.StatementResolver, ruleRes *resolver.RuleResolver, frontendOrigin string) *Server {
+func NewServer(
+	db *repository.DB,
+	authRes *resolver.AuthResolver,
+	statementRes *resolver.StatementResolver,
+	ruleRes *resolver.RuleResolver,
+	waRes *resolver.WhatsAppResolver,
+	frontendOrigin string,
+) *Server {
 	if frontendOrigin == "" {
 		frontendOrigin = "*"
 	}
@@ -26,6 +34,7 @@ func NewServer(db *repository.DB, authRes *resolver.AuthResolver, statementRes *
 		authRes:        authRes,
 		statementRes:   statementRes,
 		ruleRes:        ruleRes,
+		waRes:          waRes,
 		frontendOrigin: frontendOrigin,
 	}
 }
@@ -36,6 +45,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("POST /auth/signup", s.handleSignup)
 	mux.HandleFunc("POST /auth/login", s.handleLogin)
+
+	// Meta WhatsApp Cloud API Webhooks (verified via VerifyToken / HMAC-SHA256)
+	mux.HandleFunc("GET /webhooks/whatsapp", s.handleWhatsAppVerify)
+	mux.HandleFunc("POST /webhooks/whatsapp", s.handleWhatsAppWebhook)
 
 	// Protected routes (JWT required)
 	mux.HandleFunc("GET /auth/me", s.requireAuth(s.handleMe))
@@ -52,6 +65,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /rules", s.requireAuth(s.handleListRules))
 	mux.HandleFunc("POST /rules", s.requireAuth(s.handleSaveRule))
 	mux.HandleFunc("DELETE /rules/{id}", s.requireAuth(s.handleDeleteRule))
+
+	// WhatsApp Account Linking
+	mux.HandleFunc("GET /whatsapp/status", s.requireAuth(s.handleWhatsAppStatus))
+	mux.HandleFunc("POST /whatsapp/link-code", s.requireAuth(s.handleWhatsAppLinkCode))
+	mux.HandleFunc("DELETE /whatsapp/unlink", s.requireAuth(s.handleWhatsAppUnlink))
 
 	return s.withCORS(mux)
 }
@@ -89,7 +107,7 @@ func (s *Server) handleParse(w http.ResponseWriter, r *http.Request) {
 	password := r.FormValue("password")
 	log.Printf("[POST /parse] user=%s file=%q size=%d bytes has_password=%v", userID, hdr.Filename, hdr.Size, password != "")
 
-	res, appErr := s.statementRes.ParsePDF(r.Context(), userID, file, hdr.Filename, password)
+	res, appErr := s.statementRes.ParsePDF(r.Context(), userID, "web", file, hdr.Filename, password)
 	if appErr != nil {
 		writeAppError(w, appErr)
 		return

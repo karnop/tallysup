@@ -2,7 +2,7 @@ import { API_BASE } from "./config";
 
 export { API_BASE };
 
-const TOKEN_KEY = "tallysup_token";
+const TOKEN_KEY = "lekhadesk_token";
 
 export interface AuthUser {
   id: string;

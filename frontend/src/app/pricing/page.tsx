@@ -16,7 +16,7 @@ export default function PricingPage() {
             Free Trial
           </div>
           <p className="mt-2 text-xs text-text-muted">
-            Test TallySup on your real client bank statements before committing.
+            Test Lekha Desk on your real client bank statements before committing.
           </p>
           <ul className="mt-5 space-y-2 text-xs text-text-primary">
             <li>✓ Digital PDF parsing &amp; 100% balance checksum</li>

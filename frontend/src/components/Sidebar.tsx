@@ -65,8 +65,18 @@ export function Sidebar({
                       onClick={() => onSelectStatement(item.id)}
                       className="min-w-0 flex-1 text-left"
                     >
-                      <div className="truncate text-xs font-semibold text-text-primary">
-                        {item.filename}
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-text-primary">
+                          {item.filename}
+                        </span>
+                        {item.source === "whatsapp" && (
+                          <span
+                            title="Received via WhatsApp"
+                            className="shrink-0 rounded bg-accent-soft px-1 py-0.5 text-[9px] font-bold text-accent-text"
+                          >
+                            WA
+                          </span>
+                        )}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted">
                         <span className="tabular-nums">{item.summary.total_rows} rows</span>

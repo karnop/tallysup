@@ -14,6 +14,7 @@ import { Sidebar } from "./Sidebar";
 import { UploadForm } from "./UploadModal";
 import { SummaryRibbon } from "./SummaryRibbon";
 import { TransactionTable } from "./TransactionTable";
+import { WhatsAppModal } from "./WhatsAppModal";
 
 interface WorkspaceProps {
   user: AuthUser;
@@ -23,6 +24,8 @@ interface WorkspaceProps {
 export function Workspace({ user, onLogout }: WorkspaceProps) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [waModalOpen, setWaModalOpen] = useState(false);
+  const [waLinked, setWaLinked] = useState(false);
 
   const [inbox, setInbox] = useState<StatementItem[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
@@ -78,6 +81,12 @@ export function Workspace({ user, onLogout }: WorkspaceProps) {
   useEffect(() => {
     loadInbox();
     loadRules();
+    fetch(`${API_BASE}/whatsapp/status`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.linked === "boolean") setWaLinked(d.linked);
+      })
+      .catch(() => {});
   }, [loadInbox, loadRules]);
 
   async function handleParse(file: File, password: string): Promise<boolean> {
@@ -344,12 +353,14 @@ export function Workspace({ user, onLogout }: WorkspaceProps) {
         user={user}
         activeFilename={activeFilename}
         sidebarOpen={sidebarOpen}
+        waLinked={waLinked}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onOpenUpload={() => {
           setError(null);
           setDebugLogs([]);
           setUploadModalOpen(true);
         }}
+        onOpenWhatsApp={() => setWaModalOpen(true)}
         onLogout={onLogout}
       />
 
@@ -435,6 +446,14 @@ export function Workspace({ user, onLogout }: WorkspaceProps) {
           debugLogs={debugLogs}
           onParse={handleParse}
           onClose={() => setUploadModalOpen(false)}
+        />
+      )}
+
+      {waModalOpen && (
+        <WhatsAppModal
+          onClose={() => setWaModalOpen(false)}
+          onStatusChange={setWaLinked}
+          onUnauthorized={onLogout}
         />
       )}
     </div>

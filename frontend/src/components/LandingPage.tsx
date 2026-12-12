@@ -20,10 +20,10 @@ export function LandingPage({ isAuthenticated = false }: LandingPageProps) {
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4">
           <Link href="/" className="flex items-center gap-2.5">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-bold text-brand-fg">
-              T
+              L
             </span>
             <span className="text-lg font-bold tracking-tight text-text-primary">
-              TallySup
+              Lekha Desk
             </span>
           </Link>
 
@@ -100,7 +100,7 @@ export function LandingPage({ isAuthenticated = false }: LandingPageProps) {
             <div className="flex items-center gap-2.5">
               <span className="h-2.5 w-2.5 rounded-full bg-accent" />
               <span className="text-xs font-semibold tracking-wide text-zinc-200 sm:text-sm">
-                See How TallySup Works
+                See How Lekha Desk Works
               </span>
             </div>
 

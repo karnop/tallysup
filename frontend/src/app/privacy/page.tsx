@@ -4,7 +4,7 @@ export default function PrivacyPage() {
   return (
     <InfoPageLayout
       title="Privacy Policy"
-      subtitle="How TallySup handles your account and client bank statement data."
+      subtitle="How Lekha Desk handles your account and client bank statement data."
     >
       <div className="space-y-5 text-sm leading-relaxed text-text-muted">
         <section>
