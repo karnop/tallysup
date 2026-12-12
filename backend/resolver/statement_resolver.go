@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -140,10 +141,11 @@ type tallyLedgerEntry struct {
 
 type StatementResolver struct {
 	stmtRepo *repository.StatementRepository
+	ruleRepo *repository.RuleRepository
 }
 
-func NewStatementResolver(stmtRepo *repository.StatementRepository) *StatementResolver {
-	return &StatementResolver{stmtRepo: stmtRepo}
+func NewStatementResolver(stmtRepo *repository.StatementRepository, ruleRepo *repository.RuleRepository) *StatementResolver {
+	return &StatementResolver{stmtRepo: stmtRepo, ruleRepo: ruleRepo}
 }
 
 var (
@@ -212,6 +214,17 @@ func (r *StatementResolver) ParsePDF(ctx context.Context, userID string, pdfRead
 		}
 	}
 
+	// Load user's saved auto-fill ledger rules (longest keyword wins)
+	var userRules []repository.LedgerRule
+	if r.ruleRepo != nil && userID != "" {
+		if loaded, err := r.ruleRepo.ListByUser(ctx, userID); err == nil {
+			userRules = loaded
+			sort.Slice(userRules, func(i, j int) bool {
+				return len(userRules[i].Keyword) > len(userRules[j].Keyword)
+			})
+		}
+	}
+
 	var (
 		outRows      = make([]TxRow, 0, len(parsed.Rows))
 		totalWdl     int64
@@ -261,6 +274,18 @@ func (r *StatementResolver) ParsePDF(ctx context.Context, userID string, pdfRead
 		}
 
 		vchType, ledger := classifyRow(row.Narration, wdl, dep)
+		if len(userRules) > 0 {
+			upperNarr := strings.ToUpper(row.Narration)
+			for _, rule := range userRules {
+				if strings.Contains(upperNarr, rule.Keyword) {
+					ledger = rule.CounterLedger
+					if rule.VoucherType != "" {
+						vchType = rule.VoucherType
+					}
+					break
+				}
+			}
+		}
 		outRows = append(outRows, TxRow{
 			ID:            i,
 			Date:          normalizeDate(row.Date),

@@ -13,10 +13,11 @@ type Server struct {
 	db             *repository.DB
 	authRes        *resolver.AuthResolver
 	statementRes   *resolver.StatementResolver
+	ruleRes        *resolver.RuleResolver
 	frontendOrigin string
 }
 
-func NewServer(db *repository.DB, authRes *resolver.AuthResolver, statementRes *resolver.StatementResolver, frontendOrigin string) *Server {
+func NewServer(db *repository.DB, authRes *resolver.AuthResolver, statementRes *resolver.StatementResolver, ruleRes *resolver.RuleResolver, frontendOrigin string) *Server {
 	if frontendOrigin == "" {
 		frontendOrigin = "*"
 	}
@@ -24,6 +25,7 @@ func NewServer(db *repository.DB, authRes *resolver.AuthResolver, statementRes *
 		db:             db,
 		authRes:        authRes,
 		statementRes:   statementRes,
+		ruleRes:        ruleRes,
 		frontendOrigin: frontendOrigin,
 	}
 }
@@ -45,6 +47,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /statements/{id}", s.requireAuth(s.handleGetStatement))
 	mux.HandleFunc("PUT /statements/{id}", s.requireAuth(s.handleUpdateStatement))
 	mux.HandleFunc("DELETE /statements/{id}", s.requireAuth(s.handleDeleteStatement))
+
+	// Auto-Fill Ledger Rules CRUD
+	mux.HandleFunc("GET /rules", s.requireAuth(s.handleListRules))
+	mux.HandleFunc("POST /rules", s.requireAuth(s.handleSaveRule))
+	mux.HandleFunc("DELETE /rules/{id}", s.requireAuth(s.handleDeleteRule))
 
 	return s.withCORS(mux)
 }

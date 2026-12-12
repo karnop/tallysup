@@ -47,6 +47,14 @@ interface StatementItem {
   updated_at: string;
 }
 
+interface LedgerRule {
+  id: string;
+  keyword: string;
+  voucher_type: string;
+  counter_ledger: string;
+  created_at: string;
+}
+
 function toPaise(raw: string): number {
   const cleaned = raw.replace(/[^0-9.-]/g, "");
   const num = Number(cleaned);
@@ -137,6 +145,13 @@ export default function HomePage() {
 
   const [inbox, setInbox] = useState<StatementItem[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
+  const [rules, setRules] = useState<LedgerRule[]>([]);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [bulkLedger, setBulkLedger] = useState("");
+  const [bulkVoucherType, setBulkVoucherType] = useState<"" | "Payment" | "Receipt" | "Contra">("");
+  const [saveAsRule, setSaveAsRule] = useState(true);
+  const [bulkApplying, setBulkApplying] = useState(false);
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activeFilename, setActiveFilename] = useState<string>("");
@@ -180,6 +195,23 @@ export default function HomePage() {
     }
   }, [handleLogout]);
 
+  const loadRules = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/rules`, {
+        headers: authHeaders(),
+      });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      setRules(Array.isArray(data.rules) ? data.rules : []);
+    } catch {
+      // ignore
+    }
+  }, [handleLogout]);
+
   useEffect(() => {
     let mounted = true;
     fetchCurrentUser().then((u) => {
@@ -191,11 +223,12 @@ export default function HomePage() {
       setUser(u);
       setAuthChecking(false);
       loadInbox();
+      loadRules();
     });
     return () => {
       mounted = false;
     };
-  }, [router, loadInbox]);
+  }, [router, loadInbox, loadRules]);
 
   async function openStatement(id: string) {
     setLoading(true);
@@ -405,6 +438,79 @@ export default function HomePage() {
     }
   }
 
+  async function handleDeleteRule(id: string) {
+    try {
+      const res = await fetch(`${API_BASE}/rules/${id}`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      if (!res.ok) return;
+      setRules((prev) => prev.filter((r) => r.id !== id));
+    } catch {
+      setError("Failed to delete rule.");
+    }
+  }
+
+  async function handleBulkApply() {
+    const kw = searchQuery.trim();
+    const ledger = bulkLedger.trim();
+    if (!kw || !ledger) return;
+
+    const kwUpper = kw.toUpperCase();
+    setBulkApplying(true);
+    setError(null);
+    try {
+      setRows((prev) =>
+        prev.map((r) => {
+          if (!r.narration.toUpperCase().includes(kwUpper)) return r;
+          return {
+            ...r,
+            counter_ledger: ledger,
+            voucher_type: bulkVoucherType || r.voucher_type,
+          };
+        })
+      );
+      setDirty(true);
+      setSavedNotice(false);
+
+      if (saveAsRule && kw.length >= 2) {
+        const res = await fetch(`${API_BASE}/rules`, {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            keyword: kw,
+            counter_ledger: ledger,
+            voucher_type: bulkVoucherType,
+          }),
+        });
+        if (res.status === 401) {
+          handleLogout();
+          return;
+        }
+        if (res.ok) {
+          loadRules();
+        }
+      }
+      setBulkLedger("");
+      setBulkVoucherType("");
+    } finally {
+      setBulkApplying(false);
+    }
+  }
+
+  const normalizedQuery = searchQuery.trim().toUpperCase();
+  const visibleRows = normalizedQuery
+    ? rows.filter(
+        (r) =>
+          r.narration.toUpperCase().includes(normalizedQuery) ||
+          r.counter_ledger.toUpperCase().includes(normalizedQuery)
+      )
+    : rows;
+
   const allIncluded = rows.length > 0 && rows.every((r) => r.included);
 
   if (authChecking) {
@@ -529,6 +635,52 @@ export default function HomePage() {
                     </li>
                   );
                 })}
+              </ul>
+            )}
+          </div>
+
+          {/* Saved Auto-Fill Ledger Rules */}
+          <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="mb-2.5 flex items-center justify-between">
+              <h2 className="text-xs font-bold uppercase tracking-wide text-slate-600">
+                Auto-Fill Rules ({rules.length})
+              </h2>
+            </div>
+            {rules.length === 0 ? (
+              <p className="py-3 text-xs text-slate-400">
+                Filter narrations &amp; bulk assign a ledger to save rules for future uploads.
+              </p>
+            ) : (
+              <ul className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                {rules.map((rule) => (
+                  <li
+                    key={rule.id}
+                    className="group flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-semibold text-slate-900">
+                        {rule.keyword}
+                      </span>
+                      <span className="mx-1.5 text-slate-400">→</span>
+                      <span className="font-medium text-emerald-700">
+                        {rule.counter_ledger}
+                      </span>
+                      {rule.voucher_type && (
+                        <span className="ml-1.5 rounded bg-slate-200 px-1 py-0.5 text-[10px] text-slate-600">
+                          {rule.voucher_type}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteRule(rule.id)}
+                      title="Delete rule"
+                      className="rounded p-0.5 text-slate-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
+                    >
+                      ✕
+                    </button>
+                  </li>
+                ))}
               </ul>
             )}
           </div>
@@ -705,6 +857,74 @@ export default function HomePage() {
           {/* Transaction Table */}
           {rows.length > 0 && (
             <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+              {/* Search & Bulk Assign Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter narration (e.g. BAJAJ, SWIGGY, GST)..."
+                    className="w-64 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      className="text-xs font-medium text-slate-500 hover:text-slate-900"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <span className="text-xs text-slate-500">
+                    Showing <span className="font-semibold text-slate-800">{visibleRows.length}</span> of {rows.length}
+                  </span>
+                </div>
+
+                {normalizedQuery.length >= 2 && visibleRows.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={bulkLedger}
+                      onChange={(e) => setBulkLedger(e.target.value)}
+                      placeholder="Counter-Ledger (e.g. Loan EMI)"
+                      className="w-44 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                    />
+                    <select
+                      value={bulkVoucherType}
+                      onChange={(e) =>
+                        setBulkVoucherType(
+                          e.target.value as "" | "Payment" | "Receipt" | "Contra"
+                        )
+                      }
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                    >
+                      <option value="">Keep type</option>
+                      <option value="Payment">Payment</option>
+                      <option value="Receipt">Receipt</option>
+                      <option value="Contra">Contra</option>
+                    </select>
+                    <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={saveAsRule}
+                        onChange={(e) => setSaveAsRule(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-slate-300"
+                      />
+                      Save auto-fill rule
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleBulkApply}
+                      disabled={bulkApplying || !bulkLedger.trim()}
+                      className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      Apply to {visibleRows.length} row{visibleRows.length === 1 ? "" : "s"}
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-600">
@@ -729,7 +949,7 @@ export default function HomePage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {rows.map((row) => {
+                    {visibleRows.map((row) => {
                       const rowBg = !row.included
                         ? "bg-slate-50/70 opacity-50"
                         : row.is_valid

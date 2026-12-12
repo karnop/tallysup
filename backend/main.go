@@ -41,13 +41,18 @@ func main() {
 	if err := stmtRepo.EnsureIndexes(ctx); err != nil {
 		log.Fatalf("[main] failed to ensure statement indexes: %v", err)
 	}
+	ruleRepo := repository.NewRuleRepository(db)
+	if err := ruleRepo.EnsureIndexes(ctx); err != nil {
+		log.Fatalf("[main] failed to ensure rule indexes: %v", err)
+	}
 
 	// Resolvers
 	authRes := resolver.NewAuthResolver(userRepo, jwtSecret)
-	statementRes := resolver.NewStatementResolver(stmtRepo)
+	statementRes := resolver.NewStatementResolver(stmtRepo, ruleRepo)
+	ruleRes := resolver.NewRuleResolver(ruleRepo)
 
 	// API Server
-	srv := api.NewServer(db, authRes, statementRes, frontendOrigin)
+	srv := api.NewServer(db, authRes, statementRes, ruleRes, frontendOrigin)
 
 	addr := ":" + port
 	log.Printf("TallySup Go backend listening on http://localhost%s", addr)
