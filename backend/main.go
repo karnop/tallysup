@@ -37,10 +37,14 @@ func main() {
 	if err := userRepo.EnsureIndexes(ctx); err != nil {
 		log.Fatalf("[main] failed to ensure user indexes: %v", err)
 	}
+	stmtRepo := repository.NewStatementRepository(db)
+	if err := stmtRepo.EnsureIndexes(ctx); err != nil {
+		log.Fatalf("[main] failed to ensure statement indexes: %v", err)
+	}
 
 	// Resolvers
 	authRes := resolver.NewAuthResolver(userRepo, jwtSecret)
-	statementRes := resolver.NewStatementResolver()
+	statementRes := resolver.NewStatementResolver(stmtRepo)
 
 	// API Server
 	srv := api.NewServer(db, authRes, statementRes, frontendOrigin)

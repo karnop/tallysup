@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -17,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tallysup-backend/repository"
 )
 
 // --- Domain Types ---
@@ -32,35 +35,30 @@ func (e *AppError) Error() string {
 	return fmt.Sprintf("%s: %s", e.Code, e.Message)
 }
 
-type TxRow struct {
-	ID            int    `json:"id"`
-	Date          string `json:"date"`
-	Narration     string `json:"narration"`
-	Withdrawal    string `json:"withdrawal"`
-	Deposit       string `json:"deposit"`
-	Balance       string `json:"balance"`
-	IsValid       bool   `json:"is_valid"`
-	BalanceDiff   string `json:"balance_diff"`
-	VoucherType   string `json:"voucher_type"`
-	CounterLedger string `json:"counter_ledger"`
+type TxRow = repository.StatementRow
+type ParseSummary = repository.StatementSummary
+
+type StatementDTO struct {
+	ID             string       `json:"id"`
+	Source         string       `json:"source"`
+	Filename       string       `json:"filename"`
+	BankLedgerName string       `json:"bank_ledger_name"`
+	Status         string       `json:"status"`
+	OpeningBalance string       `json:"opening_balance"`
+	Summary        ParseSummary `json:"summary"`
+	Rows           []TxRow      `json:"rows,omitempty"`
+	CreatedAt      time.Time    `json:"created_at"`
+	UpdatedAt      time.Time    `json:"updated_at"`
 }
 
-type ParseSummary struct {
-	TotalRows       int    `json:"total_rows"`
-	InvalidRows     int    `json:"invalid_rows"`
-	IsFullyVerified bool   `json:"is_fully_verified"`
-	TotalWithdrawal string `json:"total_withdrawal"`
-	TotalDeposit    string `json:"total_deposit"`
-	OpeningBalance  string `json:"opening_balance"`
-	ClosingBalance  string `json:"closing_balance"`
-}
-
-type ParseResult struct {
-	Summary ParseSummary `json:"summary"`
-	Rows    []TxRow      `json:"rows"`
+type UpdateStatementInput struct {
+	BankLedgerName string       `json:"bank_ledger_name"`
+	Summary        ParseSummary `json:"summary"`
+	Rows           []TxRow      `json:"rows"`
 }
 
 type ExportInput struct {
+	StatementID     string  `json:"statement_id"`
 	BankLedgerName  string  `json:"bank_ledger_name"`
 	EducationalMode bool    `json:"educational_mode"`
 	Rows            []TxRow `json:"rows"`
@@ -140,10 +138,12 @@ type tallyLedgerEntry struct {
 
 // --- Resolver ---
 
-type StatementResolver struct{}
+type StatementResolver struct {
+	stmtRepo *repository.StatementRepository
+}
 
-func NewStatementResolver() *StatementResolver {
-	return &StatementResolver{}
+func NewStatementResolver(stmtRepo *repository.StatementRepository) *StatementResolver {
+	return &StatementResolver{stmtRepo: stmtRepo}
 }
 
 var (
@@ -152,7 +152,7 @@ var (
 	nonAmountChar = regexp.MustCompile(`[^0-9.\-]`)
 )
 
-func (r *StatementResolver) ParsePDF(ctx context.Context, pdfReader io.Reader, filename, password string) (*ParseResult, *AppError) {
+func (r *StatementResolver) ParsePDF(ctx context.Context, userID string, pdfReader io.Reader, filename, password string) (*StatementDTO, *AppError) {
 	start := time.Now()
 
 	tmpFile, err := os.CreateTemp("", "tallysup-*.pdf")
@@ -272,27 +272,99 @@ func (r *StatementResolver) ParsePDF(ctx context.Context, pdfReader io.Reader, f
 			BalanceDiff:   formatPaise(diff),
 			VoucherType:   vchType,
 			CounterLedger: ledger,
+			Included:      true,
 		})
 	}
 
-	log.Printf("[resolver] parsed file=%q rows=%d invalid=%d wdl=%s dep=%s elapsed=%s",
-		filename, len(outRows), invalidCount, formatPaise(totalWdl), formatPaise(totalDep), time.Since(start).Round(time.Millisecond))
+	summary := ParseSummary{
+		TotalRows:       len(outRows),
+		InvalidRows:     invalidCount,
+		IsFullyVerified: invalidCount == 0 && len(outRows) > 0,
+		TotalWithdrawal: formatPaise(totalWdl),
+		TotalDeposit:    formatPaise(totalDep),
+		OpeningBalance:  formatPaise(openingBal),
+		ClosingBalance:  formatPaise(closingBal),
+	}
 
-	return &ParseResult{
-		Summary: ParseSummary{
-			TotalRows:       len(outRows),
-			InvalidRows:     invalidCount,
-			IsFullyVerified: invalidCount == 0 && len(outRows) > 0,
-			TotalWithdrawal: formatPaise(totalWdl),
-			TotalDeposit:    formatPaise(totalDep),
-			OpeningBalance:  formatPaise(openingBal),
-			ClosingBalance:  formatPaise(closingBal),
-		},
-		Rows: outRows,
-	}, nil
+	stmt := &repository.Statement{
+		UserID:         userID,
+		Source:         "web",
+		Filename:       filename,
+		BankLedgerName: "HDFC Bank",
+		Status:         "needs_review",
+		OpeningBalance: formatPaise(openingBal),
+		Summary:        summary,
+		Rows:           outRows,
+	}
+
+	if r.stmtRepo != nil && userID != "" {
+		if err := r.stmtRepo.Create(ctx, stmt); err != nil && !errors.Is(err, repository.ErrDBNotConfigured) {
+			log.Printf("[resolver] failed to save statement to MongoDB: %v", err)
+			return nil, &AppError{Status: http.StatusInternalServerError, Code: "SAVE_ERROR", Message: "Parsed PDF but failed to save statement."}
+		}
+	}
+
+	log.Printf("[resolver] parsed & saved file=%q id=%s rows=%d invalid=%d elapsed=%s",
+		filename, stmt.ID.Hex(), len(outRows), invalidCount, time.Since(start).Round(time.Millisecond))
+
+	dto := toStatementDTO(stmt, true)
+	return &dto, nil
 }
 
-func (r *StatementResolver) ExportTallyXML(req ExportInput) ([]byte, *AppError) {
+func (r *StatementResolver) ListStatements(ctx context.Context, userID string) ([]StatementDTO, *AppError) {
+	items, err := r.stmtRepo.ListByUser(ctx, userID)
+	if err != nil {
+		if errors.Is(err, repository.ErrDBNotConfigured) {
+			return []StatementDTO{}, nil
+		}
+		return nil, &AppError{Status: http.StatusInternalServerError, Code: "LIST_ERROR", Message: "Failed to load statements."}
+	}
+	out := make([]StatementDTO, 0, len(items))
+	for i := range items {
+		out = append(out, toStatementDTO(&items[i], false))
+	}
+	return out, nil
+}
+
+func (r *StatementResolver) GetStatement(ctx context.Context, userID, id string) (*StatementDTO, *AppError) {
+	stmt, err := r.stmtRepo.FindByID(ctx, id, userID)
+	if err != nil {
+		if errors.Is(err, repository.ErrStatementNotFound) {
+			return nil, &AppError{Status: http.StatusNotFound, Code: "NOT_FOUND", Message: "Statement not found."}
+		}
+		return nil, &AppError{Status: http.StatusInternalServerError, Code: "GET_ERROR", Message: "Failed to load statement."}
+	}
+	dto := toStatementDTO(stmt, true)
+	return &dto, nil
+}
+
+func (r *StatementResolver) UpdateStatement(ctx context.Context, userID, id string, input UpdateStatementInput) (*StatementDTO, *AppError) {
+	bankLedger := strings.TrimSpace(input.BankLedgerName)
+	if bankLedger == "" {
+		bankLedger = "HDFC Bank"
+	}
+	updated, err := r.stmtRepo.Update(ctx, id, userID, bankLedger, input.Summary, input.Rows)
+	if err != nil {
+		if errors.Is(err, repository.ErrStatementNotFound) {
+			return nil, &AppError{Status: http.StatusNotFound, Code: "NOT_FOUND", Message: "Statement not found."}
+		}
+		return nil, &AppError{Status: http.StatusInternalServerError, Code: "UPDATE_ERROR", Message: "Failed to save statement changes."}
+	}
+	dto := toStatementDTO(updated, true)
+	return &dto, nil
+}
+
+func (r *StatementResolver) DeleteStatement(ctx context.Context, userID, id string) *AppError {
+	if err := r.stmtRepo.Delete(ctx, id, userID); err != nil {
+		if errors.Is(err, repository.ErrStatementNotFound) {
+			return &AppError{Status: http.StatusNotFound, Code: "NOT_FOUND", Message: "Statement not found."}
+		}
+		return &AppError{Status: http.StatusInternalServerError, Code: "DELETE_ERROR", Message: "Failed to delete statement."}
+	}
+	return nil
+}
+
+func (r *StatementResolver) ExportTallyXML(ctx context.Context, userID string, req ExportInput) ([]byte, *AppError) {
 	bankLedger := sanitizeXMLText(req.BankLedgerName)
 	if bankLedger == "" {
 		bankLedger = "HDFC Bank"
@@ -341,9 +413,6 @@ func (r *StatementResolver) ExportTallyXML(req ExportInput) ([]byte, *AppError) 
 		}
 		guid := uuidV5(fmt.Sprintf("%d|%s|%s|%d|%s", row.ID, tallyDate, vchType, amt, narration))
 
-		// Bank Statement Mirror Rule:
-		// Withdrawal -> Debit Counter-Ledger (-amt, Yes), Credit Bank Ledger (+amt, No)
-		// Deposit    -> Debit Bank Ledger (-amt, Yes), Credit Counter-Ledger (+amt, No)
 		var entries []tallyLedgerEntry
 		if wdl > 0 {
 			entries = []tallyLedgerEntry{
@@ -392,8 +461,32 @@ func (r *StatementResolver) ExportTallyXML(req ExportInput) ([]byte, *AppError) 
 		return nil, &AppError{Status: http.StatusInternalServerError, Code: "XML_ERROR", Message: "Failed to generate Tally XML."}
 	}
 
+	if r.stmtRepo != nil && req.StatementID != "" && userID != "" {
+		if err := r.stmtRepo.MarkExported(ctx, req.StatementID, userID); err != nil {
+			log.Printf("[resolver] warn: failed to mark statement %s exported: %v", req.StatementID, err)
+		}
+	}
+
 	log.Printf("[resolver] exported XML bank=%q vouchers=%d edu_mode=%v", bankLedger, len(messages), req.EducationalMode)
 	return append([]byte(xml.Header), xmlBytes...), nil
+}
+
+func toStatementDTO(s *repository.Statement, includeRows bool) StatementDTO {
+	dto := StatementDTO{
+		ID:             s.ID.Hex(),
+		Source:         s.Source,
+		Filename:       s.Filename,
+		BankLedgerName: s.BankLedgerName,
+		Status:         s.Status,
+		OpeningBalance: s.OpeningBalance,
+		Summary:        s.Summary,
+		CreatedAt:      s.CreatedAt,
+		UpdatedAt:      s.UpdatedAt,
+	}
+	if includeRows {
+		dto.Rows = s.Rows
+	}
+	return dto
 }
 
 // --- Pure Accounting & Parser Helpers ---

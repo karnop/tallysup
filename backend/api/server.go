@@ -39,6 +39,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/me", s.requireAuth(s.handleMe))
 	mux.HandleFunc("POST /parse", s.requireAuth(s.handleParse))
 	mux.HandleFunc("POST /export-xml", s.requireAuth(s.handleExportXML))
+
+	// Statements CRUD
+	mux.HandleFunc("GET /statements", s.requireAuth(s.handleListStatements))
+	mux.HandleFunc("GET /statements/{id}", s.requireAuth(s.handleGetStatement))
+	mux.HandleFunc("PUT /statements/{id}", s.requireAuth(s.handleUpdateStatement))
+	mux.HandleFunc("DELETE /statements/{id}", s.requireAuth(s.handleDeleteStatement))
+
 	return s.withCORS(mux)
 }
 
@@ -71,15 +78,65 @@ func (s *Server) handleParse(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
+	userID := UserIDFromContext(r.Context())
 	password := r.FormValue("password")
-	log.Printf("[POST /parse] file=%q size=%d bytes has_password=%v", hdr.Filename, hdr.Size, password != "")
+	log.Printf("[POST /parse] user=%s file=%q size=%d bytes has_password=%v", userID, hdr.Filename, hdr.Size, password != "")
 
-	res, appErr := s.statementRes.ParsePDF(r.Context(), file, hdr.Filename, password)
+	res, appErr := s.statementRes.ParsePDF(r.Context(), userID, file, hdr.Filename, password)
 	if appErr != nil {
 		writeAppError(w, appErr)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleListStatements(w http.ResponseWriter, r *http.Request) {
+	userID := UserIDFromContext(r.Context())
+	items, appErr := s.statementRes.ListStatements(r.Context(), userID)
+	if appErr != nil {
+		writeAppError(w, appErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"statements": items})
+}
+
+func (s *Server) handleGetStatement(w http.ResponseWriter, r *http.Request) {
+	userID := UserIDFromContext(r.Context())
+	id := r.PathValue("id")
+	stmt, appErr := s.statementRes.GetStatement(r.Context(), userID, id)
+	if appErr != nil {
+		writeAppError(w, appErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, stmt)
+}
+
+func (s *Server) handleUpdateStatement(w http.ResponseWriter, r *http.Request) {
+	userID := UserIDFromContext(r.Context())
+	id := r.PathValue("id")
+	var req resolver.UpdateStatementInput
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "INVALID_JSON", "message": "Invalid JSON body."})
+		return
+	}
+	updated, appErr := s.statementRes.UpdateStatement(r.Context(), userID, id, req)
+	if appErr != nil {
+		writeAppError(w, appErr)
+		return
+	}
+	log.Printf("[PUT /statements/%s] user=%s rows=%d", id, userID, len(updated.Rows))
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteStatement(w http.ResponseWriter, r *http.Request) {
+	userID := UserIDFromContext(r.Context())
+	id := r.PathValue("id")
+	if appErr := s.statementRes.DeleteStatement(r.Context(), userID, id); appErr != nil {
+		writeAppError(w, appErr)
+		return
+	}
+	log.Printf("[DELETE /statements/%s] user=%s", id, userID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 func (s *Server) handleExportXML(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +146,8 @@ func (s *Server) handleExportXML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	xmlBytes, appErr := s.statementRes.ExportTallyXML(req)
+	userID := UserIDFromContext(r.Context())
+	xmlBytes, appErr := s.statementRes.ExportTallyXML(r.Context(), userID, req)
 	if appErr != nil {
 		writeAppError(w, appErr)
 		return
