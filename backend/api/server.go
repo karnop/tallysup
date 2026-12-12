@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 
 	"tallysup-backend/repository"
 	"tallysup-backend/resolver"
@@ -185,8 +186,32 @@ func (s *Server) handleExportXML(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) withCORS(next http.Handler) http.Handler {
+	allowed := make([]string, 0)
+	for _, o := range strings.Split(s.frontendOrigin, ",") {
+		if trimmed := strings.TrimSpace(o); trimmed != "" {
+			allowed = append(allowed, trimmed)
+		}
+	}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", s.frontendOrigin)
+		origin := r.Header.Get("Origin")
+		allowOrigin := ""
+		for _, a := range allowed {
+			if a == "*" {
+				allowOrigin = "*"
+				break
+			}
+			if origin != "" && a == origin {
+				allowOrigin = origin
+				break
+			}
+		}
+		if allowOrigin == "" && len(allowed) > 0 {
+			allowOrigin = allowed[0]
+		}
+
+		w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
+		w.Header().Set("Vary", "Origin")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition")
