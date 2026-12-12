@@ -1,0 +1,514 @@
+package resolver
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// --- Domain Types ---
+
+type AppError struct {
+	Status  int
+	Code    string
+	Message string
+	Debug   []string
+}
+
+func (e *AppError) Error() string {
+	return fmt.Sprintf("%s: %s", e.Code, e.Message)
+}
+
+type TxRow struct {
+	ID            int    `json:"id"`
+	Date          string `json:"date"`
+	Narration     string `json:"narration"`
+	Withdrawal    string `json:"withdrawal"`
+	Deposit       string `json:"deposit"`
+	Balance       string `json:"balance"`
+	IsValid       bool   `json:"is_valid"`
+	BalanceDiff   string `json:"balance_diff"`
+	VoucherType   string `json:"voucher_type"`
+	CounterLedger string `json:"counter_ledger"`
+}
+
+type ParseSummary struct {
+	TotalRows       int    `json:"total_rows"`
+	InvalidRows     int    `json:"invalid_rows"`
+	IsFullyVerified bool   `json:"is_fully_verified"`
+	TotalWithdrawal string `json:"total_withdrawal"`
+	TotalDeposit    string `json:"total_deposit"`
+	OpeningBalance  string `json:"opening_balance"`
+	ClosingBalance  string `json:"closing_balance"`
+}
+
+type ParseResult struct {
+	Summary ParseSummary `json:"summary"`
+	Rows    []TxRow      `json:"rows"`
+}
+
+type ExportInput struct {
+	BankLedgerName  string  `json:"bank_ledger_name"`
+	EducationalMode bool    `json:"educational_mode"`
+	Rows            []TxRow `json:"rows"`
+}
+
+// --- Internal Python Output & Tally XML Structs ---
+
+type pyOutput struct {
+	OpeningBalance string   `json:"opening_balance"`
+	Rows           []pyRow  `json:"rows"`
+	Error          string   `json:"error"`
+	Message        string   `json:"message"`
+	Debug          []string `json:"debug"`
+}
+
+type pyRow struct {
+	Date       string `json:"date"`
+	Narration  string `json:"narration"`
+	Withdrawal string `json:"withdrawal"`
+	Deposit    string `json:"deposit"`
+	Balance    string `json:"balance"`
+}
+
+type tallyEnvelope struct {
+	XMLName xml.Name  `xml:"ENVELOPE"`
+	Header  tallyHead `xml:"HEADER"`
+	Body    tallyBody `xml:"BODY"`
+}
+
+type tallyHead struct {
+	TallyRequest string `xml:"TALLYREQUEST"`
+}
+
+type tallyBody struct {
+	ImportData tallyImportData `xml:"IMPORTDATA"`
+}
+
+type tallyImportData struct {
+	RequestDesc tallyRequestDesc `xml:"REQUESTDESC"`
+	RequestData tallyRequestData `xml:"REQUESTDATA"`
+}
+
+type tallyRequestDesc struct {
+	ReportName string `xml:"REPORTNAME"`
+}
+
+type tallyRequestData struct {
+	Messages []tallyMessage `xml:"TALLYMESSAGE"`
+}
+
+type tallyMessage struct {
+	XmlnsUDF string       `xml:"xmlns:UDF,attr"`
+	Voucher  tallyVoucher `xml:"VOUCHER"`
+}
+
+type tallyVoucher struct {
+	RemoteID        string             `xml:"REMOTEID,attr"`
+	VchType         string             `xml:"VCHTYPE,attr"`
+	Action          string             `xml:"ACTION,attr"`
+	ObjView         string             `xml:"OBJVIEW,attr"`
+	Date            string             `xml:"DATE"`
+	EffectiveDate   string             `xml:"EFFECTIVEDATE"`
+	GUID            string             `xml:"GUID"`
+	VoucherTypeName string             `xml:"VOUCHERTYPENAME"`
+	PartyLedgerName string             `xml:"PARTYLEDGERNAME"`
+	Narration       string             `xml:"NARRATION"`
+	PersistedView   string             `xml:"PERSISTEDVIEW"`
+	IsInvoice       string             `xml:"ISINVOICE"`
+	LedgerEntries   []tallyLedgerEntry `xml:"ALLLEDGERENTRIES.LIST"`
+}
+
+type tallyLedgerEntry struct {
+	LedgerName       string `xml:"LEDGERNAME"`
+	IsDeemedPositive string `xml:"ISDEEMEDPOSITIVE"`
+	Amount           string `xml:"AMOUNT"`
+}
+
+// --- Resolver ---
+
+type StatementResolver struct{}
+
+func NewStatementResolver() *StatementResolver {
+	return &StatementResolver{}
+}
+
+var (
+	contraRe      = regexp.MustCompile(`\b(ATW|ATM|CASH\s+WDL|CASH\s+WITHDRAWAL|SELF)\b`)
+	tallysupNS    = [16]byte{0x6b, 0xa7, 0xb8, 0x10, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8}
+	nonAmountChar = regexp.MustCompile(`[^0-9.\-]`)
+)
+
+func (r *StatementResolver) ParsePDF(ctx context.Context, pdfReader io.Reader, filename, password string) (*ParseResult, *AppError) {
+	start := time.Now()
+
+	tmpFile, err := os.CreateTemp("", "tallysup-*.pdf")
+	if err != nil {
+		log.Printf("[resolver] failed to create temp file: %v", err)
+		return nil, &AppError{Status: http.StatusInternalServerError, Code: "TEMP_FILE_ERROR", Message: "Failed to store uploaded PDF."}
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+
+	if _, err := io.Copy(tmpFile, pdfReader); err != nil {
+		tmpFile.Close()
+		log.Printf("[resolver] failed to copy upload: %v", err)
+		return nil, &AppError{Status: http.StatusInternalServerError, Code: "WRITE_ERROR", Message: "Failed to read uploaded PDF."}
+	}
+	tmpFile.Close()
+
+	execCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	pyBin, scriptPath := findPythonAndScript()
+	cmd := exec.CommandContext(execCtx, pyBin, scriptPath, tmpPath)
+	cmd.Env = append(os.Environ(), "PDF_PASSWORD="+password)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	runErr := cmd.Run()
+	if stderr.Len() > 0 {
+		for _, ln := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
+			log.Printf("  %s", ln)
+		}
+	}
+
+	var parsed pyOutput
+	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
+		log.Printf("[resolver] invalid JSON from python (file=%q err=%v): stdout=%q", filename, runErr, stdout.String())
+		return nil, &AppError{
+			Status:  http.StatusInternalServerError,
+			Code:    "PARSE_ERROR",
+			Message: "Parser failed to process the PDF.",
+			Debug:   strings.Split(strings.TrimSpace(stderr.String()), "\n"),
+		}
+	}
+	if runErr != nil || parsed.Error != "" {
+		status := http.StatusUnprocessableEntity
+		if parsed.Error == "PARSE_ERROR" {
+			status = http.StatusInternalServerError
+		}
+		log.Printf("[resolver] parse failed file=%q code=%s msg=%q elapsed=%s", filename, parsed.Error, parsed.Message, time.Since(start).Round(time.Millisecond))
+		return nil, &AppError{
+			Status:  status,
+			Code:    parsed.Error,
+			Message: parsed.Message,
+			Debug:   parsed.Debug,
+		}
+	}
+
+	var (
+		outRows      = make([]TxRow, 0, len(parsed.Rows))
+		totalWdl     int64
+		totalDep     int64
+		invalidCount int
+		prevBal      int64
+		hasPrevBal   bool
+		openingBal   int64
+		closingBal   int64
+	)
+
+	if strings.TrimSpace(parsed.OpeningBalance) != "" {
+		openingBal = parsePaise(parsed.OpeningBalance)
+		prevBal = openingBal
+		hasPrevBal = true
+	}
+
+	for i, row := range parsed.Rows {
+		wdl := parsePaise(row.Withdrawal)
+		if wdl < 0 {
+			wdl = -wdl
+		}
+		dep := parsePaise(row.Deposit)
+		if dep < 0 {
+			dep = -dep
+		}
+		bal := parsePaise(row.Balance)
+
+		totalWdl += wdl
+		totalDep += dep
+		closingBal = bal
+
+		isValid := true
+		var diff int64
+		if !hasPrevBal {
+			openingBal = bal + wdl - dep
+			prevBal = bal
+			hasPrevBal = true
+		} else {
+			expected := prevBal - wdl + dep
+			diff = bal - expected
+			isValid = (diff == 0)
+			if !isValid {
+				invalidCount++
+			}
+			prevBal = bal
+		}
+
+		vchType, ledger := classifyRow(row.Narration, wdl, dep)
+		outRows = append(outRows, TxRow{
+			ID:            i,
+			Date:          normalizeDate(row.Date),
+			Narration:     strings.TrimSpace(row.Narration),
+			Withdrawal:    formatPaise(wdl),
+			Deposit:       formatPaise(dep),
+			Balance:       formatPaise(bal),
+			IsValid:       isValid,
+			BalanceDiff:   formatPaise(diff),
+			VoucherType:   vchType,
+			CounterLedger: ledger,
+		})
+	}
+
+	log.Printf("[resolver] parsed file=%q rows=%d invalid=%d wdl=%s dep=%s elapsed=%s",
+		filename, len(outRows), invalidCount, formatPaise(totalWdl), formatPaise(totalDep), time.Since(start).Round(time.Millisecond))
+
+	return &ParseResult{
+		Summary: ParseSummary{
+			TotalRows:       len(outRows),
+			InvalidRows:     invalidCount,
+			IsFullyVerified: invalidCount == 0 && len(outRows) > 0,
+			TotalWithdrawal: formatPaise(totalWdl),
+			TotalDeposit:    formatPaise(totalDep),
+			OpeningBalance:  formatPaise(openingBal),
+			ClosingBalance:  formatPaise(closingBal),
+		},
+		Rows: outRows,
+	}, nil
+}
+
+func (r *StatementResolver) ExportTallyXML(req ExportInput) ([]byte, *AppError) {
+	bankLedger := sanitizeXMLText(req.BankLedgerName)
+	if bankLedger == "" {
+		bankLedger = "HDFC Bank"
+	}
+
+	messages := make([]tallyMessage, 0, len(req.Rows))
+	for _, row := range req.Rows {
+		wdl := parsePaise(row.Withdrawal)
+		dep := parsePaise(row.Deposit)
+		if wdl <= 0 && dep <= 0 {
+			continue
+		}
+
+		isoDate := normalizeDate(row.Date)
+		tallyDate := strings.ReplaceAll(isoDate, "-", "")
+		narration := sanitizeXMLText(row.Narration)
+
+		if req.EducationalMode && len(tallyDate) == 8 {
+			day := tallyDate[6:8]
+			if day != "01" && day != "02" && day != "31" {
+				tallyDate = tallyDate[:6] + "02"
+				narration = strings.TrimSpace(narration + " [Orig Date: " + isoDate + "]")
+			}
+		}
+
+		vchType := sanitizeXMLText(row.VoucherType)
+		if vchType == "" {
+			if wdl > 0 {
+				vchType = "Payment"
+			} else {
+				vchType = "Receipt"
+			}
+		}
+		counterLedger := sanitizeXMLText(row.CounterLedger)
+		if counterLedger == "" {
+			if vchType == "Contra" {
+				counterLedger = "Cash"
+			} else {
+				counterLedger = "Suspense A/c"
+			}
+		}
+
+		amt := wdl
+		if amt <= 0 {
+			amt = dep
+		}
+		guid := uuidV5(fmt.Sprintf("%d|%s|%s|%d|%s", row.ID, tallyDate, vchType, amt, narration))
+
+		// Bank Statement Mirror Rule:
+		// Withdrawal -> Debit Counter-Ledger (-amt, Yes), Credit Bank Ledger (+amt, No)
+		// Deposit    -> Debit Bank Ledger (-amt, Yes), Credit Counter-Ledger (+amt, No)
+		var entries []tallyLedgerEntry
+		if wdl > 0 {
+			entries = []tallyLedgerEntry{
+				{LedgerName: counterLedger, IsDeemedPositive: "Yes", Amount: formatPaise(-wdl)},
+				{LedgerName: bankLedger, IsDeemedPositive: "No", Amount: formatPaise(wdl)},
+			}
+		} else {
+			entries = []tallyLedgerEntry{
+				{LedgerName: bankLedger, IsDeemedPositive: "Yes", Amount: formatPaise(-dep)},
+				{LedgerName: counterLedger, IsDeemedPositive: "No", Amount: formatPaise(dep)},
+			}
+		}
+
+		messages = append(messages, tallyMessage{
+			XmlnsUDF: "TallyUDF",
+			Voucher: tallyVoucher{
+				RemoteID:        guid,
+				VchType:         vchType,
+				Action:          "Create",
+				ObjView:         "Accounting Voucher View",
+				Date:            tallyDate,
+				EffectiveDate:   tallyDate,
+				GUID:            guid,
+				VoucherTypeName: vchType,
+				PartyLedgerName: bankLedger,
+				Narration:       narration,
+				PersistedView:   "Accounting Voucher View",
+				IsInvoice:       "No",
+				LedgerEntries:   entries,
+			},
+		})
+	}
+
+	env := tallyEnvelope{
+		Header: tallyHead{TallyRequest: "Import Data"},
+		Body: tallyBody{
+			ImportData: tallyImportData{
+				RequestDesc: tallyRequestDesc{ReportName: "Vouchers"},
+				RequestData: tallyRequestData{Messages: messages},
+			},
+		},
+	}
+
+	xmlBytes, err := xml.MarshalIndent(env, "", "  ")
+	if err != nil {
+		return nil, &AppError{Status: http.StatusInternalServerError, Code: "XML_ERROR", Message: "Failed to generate Tally XML."}
+	}
+
+	log.Printf("[resolver] exported XML bank=%q vouchers=%d edu_mode=%v", bankLedger, len(messages), req.EducationalMode)
+	return append([]byte(xml.Header), xmlBytes...), nil
+}
+
+// --- Pure Accounting & Parser Helpers ---
+
+func parsePaise(raw string) int64 {
+	s := strings.TrimSpace(raw)
+	if s == "" || s == "-" || s == "--" {
+		return 0
+	}
+	isDr := strings.Contains(strings.ToUpper(s), "DR")
+	s = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(s, "Rs."), "RS."), "rs.")
+	cleaned := nonAmountChar.ReplaceAllString(s, "")
+	cleaned = strings.TrimLeft(cleaned, ".")
+	if cleaned == "" || cleaned == "-" || cleaned == "." {
+		return 0
+	}
+	neg := strings.HasPrefix(cleaned, "-")
+	cleaned = strings.TrimPrefix(cleaned, "-")
+	parts := strings.SplitN(cleaned, ".", 2)
+	rupees, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return 0
+	}
+	var paise int64
+	if len(parts) == 2 {
+		pStr := parts[1]
+		if len(pStr) == 1 {
+			pStr += "0"
+		} else if len(pStr) > 2 {
+			pStr = pStr[:2]
+		}
+		paise, _ = strconv.ParseInt(pStr, 10, 64)
+	}
+	total := rupees*100 + paise
+	if neg || isDr {
+		total = -total
+	}
+	return total
+}
+
+func formatPaise(p int64) string {
+	sign := ""
+	if p < 0 {
+		sign = "-"
+		p = -p
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, p/100, p%100)
+}
+
+func normalizeDate(raw string) string {
+	s := strings.TrimSpace(raw)
+	layouts := []string{
+		"02/01/06", "02/01/2006",
+		"02-01-06", "02-01-2006",
+		"2/01/06", "2/01/2006",
+		"02 Jan 06", "02 Jan 2006",
+		"2 Jan 06", "2 Jan 2006",
+		"02-Jan-06", "02-Jan-2006",
+		"2-Jan-06", "2-Jan-2006",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.Format("2006-01-02")
+		}
+	}
+	return s
+}
+
+func classifyRow(narration string, wdlPaise, depPaise int64) (string, string) {
+	if contraRe.MatchString(strings.ToUpper(narration)) {
+		return "Contra", "Cash"
+	}
+	if wdlPaise > 0 {
+		return "Payment", "Suspense A/c"
+	}
+	if depPaise > 0 {
+		return "Receipt", "Suspense A/c"
+	}
+	return "Payment", "Suspense A/c"
+}
+
+func uuidV5(name string) string {
+	h := sha1.New()
+	h.Write(tallysupNS[:])
+	h.Write([]byte(name))
+	sum := h.Sum(nil)
+	sum[6] = (sum[6] & 0x0f) | 0x50
+	sum[8] = (sum[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
+}
+
+func sanitizeXMLText(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == 0x09 || r == 0x0A || r == 0x0D || (r >= 0x20 && r <= 0xD7FF) || (r >= 0xE000 && r <= 0xFFFD) {
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func findPythonAndScript() (string, string) {
+	py := "python3"
+	for _, cand := range []string{".venv/bin/python3", "backend/.venv/bin/python3"} {
+		if _, err := os.Stat(cand); err == nil {
+			py = cand
+			break
+		}
+	}
+	script := "parse_statement.py"
+	if _, err := os.Stat(script); err != nil {
+		if _, err2 := os.Stat(filepath.Join("backend", "parse_statement.py")); err2 == nil {
+			script = filepath.Join("backend", "parse_statement.py")
+		}
+	}
+	return py, script
+}

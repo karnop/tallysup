@@ -16,22 +16,34 @@ import pikepdf
 DATE_RE = re.compile(
     r"^(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[\s-][A-Za-z]{3}[\s-]\d{2,4})\b"
 )
-AMOUNT_RE = re.compile(r"^\s*-?[\d,]+\.\d{2}(?:\s*(?:Dr|Cr))?\s*$", re.IGNORECASE)
+AMOUNT_RE = re.compile(
+    r"^\s*(?:Rs\.?|₹|INR)?\s*(-?[\d,]+\.\d{2}(?:\s*(?:Dr|Cr|\(Dr\)|\(Cr\)))?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def extract_amount(val: str) -> str:
+    m = AMOUNT_RE.match(val or "")
+    return m.group(1).strip() if m else ""
+NARR_KEYS = ("narration", "description", "particulars", "remarks", "details")
 OPENING_PHRASES = ("balanceforward", "openingbalance", "broughtforward", "balanceb/f", "b/f")
 TOTAL_PHRASES = ("total", "closingbalance", "statementsummary", "grandtotal")
 STOP_PHRASES = (
     "statementsummary",
     "contentsofthisstatement",
     "hdfcbanklimited",
+    "idfcfirstbank",
     "registeredoffice",
     "closingbalanceincludes",
     "pageno",
+    "page1of",
     "endofstatement",
     "accountbranch",
     "thisisacomputergenerated",
     "generatedon",
     "datenarration",
     "datevaluedate",
+    "dateandtime",
     "stateaccountbranchgstn",
     "hdfcbankgstin",
 )
@@ -41,7 +53,7 @@ LOGS = []
 
 def log(msg: str) -> None:
     LOGS.append(msg)
-    print(f"[parse_hdfc] {msg}", file=sys.stderr)
+    print(f"[parse_statement] {msg}", file=sys.stderr)
 
 
 def fail(code: str, message: str) -> None:
@@ -84,23 +96,23 @@ def is_stop_line(text: str) -> bool:
 
 
 def detect_columns_from_header(row):
-    """Detect column indices from a header row containing Date, Description/Narration, and Balance."""
+    """Detect column indices from a header row containing Date, Narration/Details, and Balance."""
     cells = [compact(c) for c in row]
     joined = " ".join(cells)
     if "date" not in joined or "balance" not in joined:
         return None
-    if not any(k in joined for k in ("narration", "description", "particulars", "remarks")):
+    if not any(k in joined for k in NARR_KEYS):
         return None
 
     col_map = {"date": None, "narr": None, "wdl": None, "dep": None, "bal": None}
     for i, c in enumerate(cells):
         if col_map["date"] is None and "date" in c and "value" not in c:
             col_map["date"] = i
-        elif col_map["narr"] is None and any(k in c for k in ("narration", "description", "particulars", "remarks")):
+        elif col_map["narr"] is None and any(k in c for k in NARR_KEYS):
             col_map["narr"] = i
-        elif col_map["wdl"] is None and any(k in c for k in ("withdrawal", "debit", "dr")):
+        elif col_map["wdl"] is None and any(k in c for k in ("withdrawal", "debit")):
             col_map["wdl"] = i
-        elif col_map["dep"] is None and any(k in c for k in ("deposit", "credit", "cr")):
+        elif col_map["dep"] is None and any(k in c for k in ("deposit", "credit")):
             col_map["dep"] = i
         elif col_map["bal"] is None and "balance" in c:
             col_map["bal"] = i
@@ -110,8 +122,16 @@ def detect_columns_from_header(row):
     return None
 
 
+def dedup_coords(coords, tol=8.0):
+    out = []
+    for x in sorted(coords):
+        if not out or x - out[-1] > tol:
+            out.append(x)
+    return out
+
+
 def rows_from_vlines(page, vlines):
-    """Bucket words into vertical column spans by y-line; immune to TableFinder right-edge clipping."""
+    """Bucket words into vertical column spans by y-line."""
     words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
     lines = {}
     for w in words:
@@ -134,8 +154,40 @@ def rows_from_vlines(page, vlines):
     return out
 
 
-def find_header_y_and_vlines(page):
-    """Find vertical column boundaries from drawn table edges or header word positions."""
+def rows_from_grid(page, vlines, hlines):
+    """Bucket words into 2D cells defined by horizontal + vertical lines (handles vertically centered cells)."""
+    words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
+    nrows = len(hlines) - 1
+    ncols = len(vlines) - 1
+    grid = [[[] for _ in range(ncols)] for _ in range(nrows)]
+
+    for w in sorted(words, key=lambda x: (round(x["top"] / 2), x["x0"])):
+        cx = (w["x0"] + w["x1"]) / 2.0
+        cy = (w["top"] + w["bottom"]) / 2.0
+        if cy < hlines[0] or cy >= hlines[-1]:
+            continue
+        r_idx = -1
+        for r in range(nrows):
+            if hlines[r] <= cy < hlines[r + 1]:
+                r_idx = r
+                break
+        if r_idx < 0:
+            continue
+        for c in range(ncols):
+            if vlines[c] <= cx < vlines[c + 1]:
+                grid[r_idx][c].append(w["text"])
+                break
+
+    out = []
+    for r in range(nrows):
+        row = [" ".join(grid[r][c]).strip() for c in range(ncols)]
+        if any(row):
+            out.append(row)
+    return out
+
+
+def find_table_geometry(page):
+    """Find header y-position, vertical column boundaries, and optional horizontal row dividers."""
     words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
     lines = {}
     for w in words:
@@ -146,33 +198,45 @@ def find_header_y_and_vlines(page):
     header_words = None
     for y, lwords in sorted(lines.items()):
         joined = compact(" ".join(w["text"] for w in lwords))
-        if "date" in joined and "balance" in joined and any(k in joined for k in ("narration", "description", "particulars")):
+        if "date" in joined and "balance" in joined and any(k in joined for k in NARR_KEYS):
             header_top = y
             header_words = sorted(lwords, key=lambda w: w["x0"])
             break
 
-    # 1. Prefer drawn vertical edges in the table region (below header_top)
-    if header_top is not None:
-        vxs = sorted(
-            set(
-                round(e["x0"], 1)
-                for e in page.edges
-                if e["orientation"] == "v" and e["bottom"] > header_top + 10
-            )
-        )
-        dedup = []
-        for x in vxs:
-            if not dedup or x - dedup[-1] > 10:
-                dedup.append(x)
-        if len(dedup) >= 6:
-            # Ensure left/right outer edges cover full table text
-            vlines = [0.0] + dedup[1:-1] + [float(page.width)]
-            if dedup[0] > 5:
-                vlines = [max(0.0, dedup[0] - 2.0)] + dedup[1:-1] + [float(page.width)]
-            return vlines
+    vlines = None
+    hlines = None
 
-    # 2. Fallback for borderless PDFs: infer column cuts from header word positions
-    if header_words:
+    if header_top is not None:
+        # Look for vertical edges that exist inside the transaction table area (below header_top)
+        vxs = [
+            round(e["x0"], 1)
+            for e in page.edges
+            if e["orientation"] == "v"
+            and e["bottom"] > header_top + 10
+            and e["top"] < page.height - 40
+            and (e["bottom"] - e["top"]) >= 10
+        ]
+        dedup_v = dedup_coords(vxs, tol=10.0)
+        # Filter out page-boundary borders (0.0 or page.width) if inner edges already define >= 6 dividers
+        inner_v = [x for x in dedup_v if 5.0 < x < page.width - 5.0]
+        if len(inner_v) >= 6:
+            vlines = [max(0.0, inner_v[0] - 2.0)] + inner_v[1:-1] + [float(page.width)]
+            table_w = inner_v[-1] - inner_v[0]
+            # Check for horizontal row dividers spanning most of the table width
+            hys = [
+                round(e["top"], 1)
+                for e in page.edges
+                if e["orientation"] == "h"
+                and e["top"] >= header_top - 5
+                and e["top"] < page.height - 25
+                and (e["x1"] - e["x0"]) >= table_w * 0.5
+            ]
+            dedup_h = dedup_coords(hys, tol=6.0)
+            if len(dedup_h) >= 4:
+                hlines = dedup_h
+
+    # Fallback for borderless PDFs: infer column cuts from header word positions
+    if vlines is None and header_words:
         def find_word(*substrs):
             for w in header_words:
                 cw = compact(w["text"])
@@ -180,7 +244,7 @@ def find_header_y_and_vlines(page):
                     return w
             return None
 
-        w_narr = find_word("narration", "description", "particulars")
+        w_narr = find_word(*NARR_KEYS)
         w_chq = find_word("chq", "cheque", "ref")
         w_val = find_word("value")
         w_wdl = find_word("withdrawal", "debit")
@@ -197,7 +261,7 @@ def find_header_y_and_vlines(page):
                     wdl_x1 = max(wdl_x1, w["x1"])
                 if w["x0"] > w_dep["x0"] and "amt" in cw and "balance" not in cw:
                     dep_x1 = max(dep_x1, w["x1"])
-            return [
+            vlines = [
                 0.0,
                 max(0.0, w_narr["x0"] - 3),
                 max(0.0, w_chq["x0"] - 3),
@@ -207,18 +271,41 @@ def find_header_y_and_vlines(page):
                 dep_x1 + 3,
                 float(page.width),
             ]
-    return None
+
+    return vlines, hlines
 
 
-def extract_page_rows(page, page_idx: int, cached_vlines, has_col_map: bool):
-    # 1. If we already locked onto word-bucketed vlines from an earlier page, reuse them consistently
+def find_page_hlines(page, vlines):
+    """Find horizontal row dividers on continuation pages (pages 2..N) that may not repeat the header."""
+    table_w = (vlines[-1] - vlines[0]) * 0.45
+    hys = [
+        round(e["top"], 1)
+        for e in page.edges
+        if e["orientation"] == "h"
+        and e["top"] > 20
+        and e["top"] < page.height - 25
+        and (e["x1"] - e["x0"]) >= table_w
+    ]
+    dedup_h = dedup_coords(hys, tol=6.0)
+    return dedup_h if len(dedup_h) >= 3 else None
+
+
+def extract_page_rows(page, page_idx: int, cached_vlines, use_grid: bool, has_col_map: bool):
+    # 1. Reuse locked geometry from page 1 for consistency across pages 2..N
     if cached_vlines is not None:
-        vlines = find_header_y_and_vlines(page) or cached_vlines
+        vlines, hlines = find_table_geometry(page)
+        vlines = vlines or cached_vlines
+        if use_grid:
+            hlines = hlines or find_page_hlines(page, vlines)
+            if hlines:
+                rows = rows_from_grid(page, vlines, hlines)
+                log(f"Page {page_idx}: strategy=grid(v+h) rows={len(rows)} cols={len(vlines)-1}")
+                return rows, vlines, True
         rows = rows_from_vlines(page, vlines)
         log(f"Page {page_idx}: strategy=vlines+words rows={len(rows)} cols={len(vlines)-1}")
-        return rows, vlines
+        return rows, vlines, use_grid
 
-    # 2. Try vertical_strategy=lines + horizontal_strategy=text ONLY if header has all columns (or col_map already locked)
+    # 2. Try vertical_strategy=lines + horizontal_strategy=text if header has all 5 columns
     tbl = page.extract_table({"vertical_strategy": "lines", "horizontal_strategy": "text"})
     if tbl:
         cleaned = [[clean_cell(c) for c in row] for row in tbl if row and len(row) >= 5]
@@ -226,37 +313,43 @@ def extract_page_rows(page, page_idx: int, cached_vlines, has_col_map: bool):
         has_dates = any(DATE_RE.match(r[0]) for r in cleaned if r)
         if cleaned and header_ok and has_dates:
             log(f"Page {page_idx}: strategy=lines+text rows={len(cleaned)} cols={len(cleaned[0])}")
-            return cleaned, None
+            return cleaned, None, False
 
-    # 3. Drawn edges / header word positions + word bucketing (fixes clipped ClosingBalance & borderless HDFC)
-    vlines = find_header_y_and_vlines(page)
+    # 3. Geometry-guided extraction (2D grid if per-row horizontal lines exist, else vlines+words)
+    vlines, hlines = find_table_geometry(page)
+    if vlines and hlines:
+        rows = rows_from_grid(page, vlines, hlines)
+        log(f"Page {page_idx}: strategy=grid(v+h) rows={len(rows)} cols={len(vlines)-1}")
+        return rows, vlines, True
     if vlines:
         rows = rows_from_vlines(page, vlines)
         log(f"Page {page_idx}: strategy=vlines+words rows={len(rows)} cols={len(vlines)-1}")
-        return rows, vlines
+        return rows, vlines, False
 
     # 4. Last-resort text table fallback
     tbl = page.extract_table({"vertical_strategy": "text", "horizontal_strategy": "text"})
     if tbl:
         cleaned = [[clean_cell(c) for c in row] for row in tbl if row]
         log(f"Page {page_idx}: strategy=text+text rows={len(cleaned)}")
-        return cleaned, None
+        return cleaned, None, False
 
     log(f"Page {page_idx}: no table extracted by any strategy")
-    return [], None
+    return [], None, False
 
 
 def extract_opening_balance_from_text(full_text: str) -> str:
-    m = re.search(r"Opening\s*Balance\s*[:\-]?\s*([0-9,]+\.\d{2})", full_text, re.IGNORECASE)
+    m = re.search(r"Opening\s*Balance\s*[:\-]?\s*(?:Rs\.?|₹|INR)?\s*([0-9,]+\.\d{2})", full_text, re.IGNORECASE)
     if m:
         return m.group(1)
     lines = [ln.strip() for ln in full_text.splitlines() if ln.strip()]
     for i, ln in enumerate(lines[:-1]):
         cln = compact(ln)
         if "openingbalance" in cln and "closing" in cln:
-            nums = re.findall(r"[0-9,]+\.\d{2}", lines[i + 1])
-            if nums:
-                return nums[0]
+            for offset in (1, 2):
+                if i + offset < len(lines):
+                    nums = re.findall(r"[0-9,]+\.\d{2}", lines[i + offset])
+                    if nums:
+                        return nums[0]
     return ""
 
 
@@ -266,6 +359,7 @@ def parse_pdf(pdf_path: str, password: str) -> dict:
     full_text_parts = []
     total_chars = 0
     cached_vlines = None
+    use_grid = False
     col_map = None
     opening_balance = ""
     last_date = ""
@@ -288,8 +382,15 @@ def parse_pdf(pdf_path: str, password: str) -> dict:
                 f"Scanned PDF not supported in Phase 1 ({int(avg_chars)} chars/page detected).",
             )
 
-        for idx, page in enumerate(pdf.pages, start=1):
-            raw_rows, cached_vlines = extract_page_rows(page, idx, cached_vlines, col_map is not None)
+        for idx, raw_page in enumerate(pdf.pages, start=1):
+            # Strip rotated or oversized (>20pt) watermark characters before table extraction
+            page = raw_page.filter(
+                lambda obj: obj.get("object_type") != "char"
+                or (obj.get("upright", True) and obj.get("size", 0) <= 20)
+            )
+            raw_rows, cached_vlines, use_grid = extract_page_rows(
+                page, idx, cached_vlines, use_grid, col_map is not None
+            )
             for raw in raw_rows:
                 if len(raw) < 5:
                     continue
@@ -332,8 +433,9 @@ def parse_pdf(pdf_path: str, password: str) -> dict:
                     m_open = DATE_RE.match(date_s)
                     if m_open:
                         last_date = m_open.group(1)
-                    if not opening_balance and AMOUNT_RE.match(bal_s) and not rows:
-                        opening_balance = bal_s
+                    bal_clean = extract_amount(bal_s)
+                    if not opening_balance and bal_clean and not rows:
+                        opening_balance = bal_clean
                         log(f"Page {idx}: captured opening_balance={opening_balance} from '{narr_s}'")
                     else:
                         log(f"Page {idx}: skipped carried-forward row '{narr_s}' (last_date={last_date})")
@@ -343,9 +445,12 @@ def parse_pdf(pdf_path: str, password: str) -> dict:
                     log(f"Page {idx}: skipped summary row '{narr_s}'")
                     continue
 
-                has_wdl = bool(AMOUNT_RE.match(wdl_s))
-                has_dep = bool(AMOUNT_RE.match(dep_s))
-                has_bal = bool(AMOUNT_RE.match(bal_s))
+                wdl_clean = extract_amount(wdl_s)
+                dep_clean = extract_amount(dep_s)
+                bal_clean = extract_amount(bal_s)
+                has_wdl = bool(wdl_clean)
+                has_dep = bool(dep_clean)
+                has_bal = bool(bal_clean)
 
                 m = DATE_RE.match(date_s)
                 if m:
@@ -354,19 +459,19 @@ def parse_pdf(pdf_path: str, password: str) -> dict:
                         rows.append({
                             "date": last_date,
                             "narration": narr_s,
-                            "withdrawal": wdl_s if has_wdl else "",
-                            "deposit": dep_s if has_dep else "",
-                            "balance": bal_s if has_bal else "",
+                            "withdrawal": wdl_clean,
+                            "deposit": dep_clean,
+                            "balance": bal_clean,
                         })
                 elif last_date and (has_wdl or has_dep) and has_bal and not is_stop_line(joined):
                     rows.append({
                         "date": last_date,
                         "narration": narr_s,
-                        "withdrawal": wdl_s if has_wdl else "",
-                        "deposit": dep_s if has_dep else "",
-                        "balance": bal_s,
+                        "withdrawal": wdl_clean,
+                        "deposit": dep_clean,
+                        "balance": bal_clean,
                     })
-                elif rows:
+                elif rows and not use_grid:
                     if not (has_wdl or has_dep or has_bal) and narr_s and not is_stop_line(joined):
                         rows[-1]["narration"] = (rows[-1]["narration"] + " " + narr_s).strip()
 

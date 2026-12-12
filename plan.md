@@ -1,206 +1,123 @@
-# Phase 1 MVP — Lean Implementation Plan (HDFC Only)
-**Goal:** Validate the core **HDFC Bank PDF → Table Review → TallyPrime `.xml`** flow locally with the smallest possible codebase.  
-**Scope:** Strictly **2 folders**, **3 core files**, **2 Go endpoints**, **1 bank (HDFC)**. Zero database, zero sessions, zero auth, zero over-engineering.
+# TallySup
+
+**Master MVP Plan — Bank Statement PDF → TallyPrime XML SaaS for Indian CAs**
 
 ---
 
-## 1. Architecture & Folder Structure
+## 1. Tech Stack & Architecture
+
+- **Frontend:** Next.js (App Router) + Tailwind CSS (`frontend/`, `:3000`, deployed on Vercel)
+- **Backend:** Go (`backend/`, `:8080`) invoking Python (`parse_statement.py`) via `os/exec` (1 Docker container on Railway / Fly.io)
+- **Database:** **MongoDB Atlas** (single database for users, parsed statements, auto-fill ledger rules, and WhatsApp links)
+- **Auth:** Simple **Email + Password** authentication built directly in Go (`bcrypt` password hashing + signed `JWT` tokens)
+- **PDF Storage Policy:** Raw PDFs are processed in a temp file and **deleted immediately** after parsing. Only parsed JSON rows are saved in MongoDB Atlas.
+
+### Go Backend Structure (`api` → `resolver` → `repository`)
 
 ```text
 tallysup/
 ├── plan.md
 ├── backend/
-│   ├── go.mod
-│   ├── main.go              # ~120–150 lines: HTTP server on :8080 with POST /parse & POST /export-xml
-│   ├── parse_hdfc.py        # ~40–60 lines: HDFC PDF -> raw JSON rows on stdout
-│   └── requirements.txt     # pdfplumber, pikepdf
-└── frontend/                # Next.js (App Router) + Tailwind CSS on :3000
-    ├── package.json
+│   ├── main.go                 # Thin entry point: loads env, connects MongoDB, wires repository -> resolver -> api
+│   ├── parse_statement.py      # Renamed from parse_hdfc.py (HDFC, IDFC, SCBL, BOB, etc.)
+│   ├── api/                    # HTTP layer: routes, handlers, CORS, JWT auth middleware, request/response DTOs
+│   ├── resolver/               # Business logic: auth, PDF parsing bridge, balance math, auto-fill rules, Tally XML
+│   └── repository/             # Data access layer: MongoDB Atlas client + CRUD for users, statements, ledger_rules
+└── frontend/
     └── src/app/
-        └── page.tsx         # Single page: upload, React useState table, ledger edits, download XML
+        ├── login/page.tsx      # Email + password login
+        ├── signup/page.tsx     # Email + password signup
+        └── page.tsx            # Protected dashboard: upload, statements inbox, editable table, XML export
 ```
-
-### 4-Step Flow
-1. **Upload:** User uploads an HDFC PDF (with optional password) on `localhost:3000`.
-2. **Parse & Validate (`POST /parse`):** Next.js sends the PDF to Go (`localhost:8080`). Go runs `parse_hdfc.py`, normalizes Indian numbers, runs the running balance checksum, auto-classifies `Contra`/`Payment`/`Receipt`, and returns clean JSON rows.
-3. **Review & Edit (React `useState`):** Next.js renders the rows in a simple table with a top summary bar (totals + green **"100% Balance Verified"** badge or red mismatch highlights). User enters the **Bank Ledger Name** (default `HDFC Bank`) and edits any row's **Counter-Ledger** (default `Suspense A/c` or `Cash`) or **Voucher Type**.
-4. **Export (`POST /export-xml`):** User clicks **Download Tally XML**. Next.js POSTs the edited JSON rows + `bank_ledger_name` back to Go → Go builds the TallyPrime `.xml` and downloads `hdfc_tally.xml`.
-
-*(Stateless backend: React `useState` is the only state. No session store or DB needed.)*
 
 ---
 
-## 2. Data Contracts
+## 2. MongoDB Atlas Collections (4 Collections)
 
-### 2.1 `parse_hdfc.py` → `main.go` (`stdout` JSON)
-Go passes `pdf_path` as an arg and optional password via `PDF_PASSWORD` env var (so passwords stay out of CLI args).
-
-**Success (exit `0`):**
-```json
-{
-  "opening_balance": "1,25,000.00",
-  "rows": [
-    {
-      "date": "01/04/25",
-      "narration": "UPI-SWIGGY-1234567890 PAYMENT FROM PHONE",
-      "withdrawal": "450.00",
-      "deposit": "",
-      "balance": "1,24,550.00"
-    }
-  ]
-}
-```
-
-**Error (exit `1`, JSON on `stdout`):**
-```json
-{
-  "error": "SCANNED_PDF_UNSUPPORTED | PASSWORD_REQUIRED | INVALID_PASSWORD | PARSE_ERROR",
-  "message": "Scanned PDF not supported in Phase 1"
-}
-```
-
-### 2.2 `POST /parse` (Next.js → Go)
-- **Request:** `multipart/form-data` (`file`: HDFC PDF, `password`: optional string)
-- **Response (`200 OK`):**
-```json
-{
-  "summary": {
-    "total_rows": 42,
-    "invalid_rows": 0,
-    "is_fully_verified": true,
-    "total_withdrawal": "84500.00",
-    "total_deposit": "210000.00",
-    "opening_balance": "125000.00",
-    "closing_balance": "250500.00"
-  },
-  "rows": [
-    {
-      "id": 0,
-      "date": "2025-04-01",
-      "narration": "UPI-SWIGGY-1234567890 PAYMENT FROM PHONE",
-      "withdrawal": "450.00",
-      "deposit": "0.00",
-      "balance": "124550.00",
-      "is_valid": true,
-      "balance_diff": "0.00",
-      "voucher_type": "Payment",
-      "counter_ledger": "Suspense A/c"
-    }
-  ]
-}
-```
-
-### 2.3 `POST /export-xml` (Next.js → Go)
-- **Request (`application/json`):**
-```json
-{
-  "bank_ledger_name": "HDFC Bank",
-  "educational_mode": false,
-  "rows": [
-    {
-      "id": 0,
-      "date": "2025-04-01",
-      "narration": "UPI-SWIGGY-1234567890 PAYMENT FROM PHONE",
-      "withdrawal": "450.00",
-      "deposit": "0.00",
-      "voucher_type": "Payment",
-      "counter_ledger": "Suspense A/c"
-    }
-  ]
-}
-```
-- **Response (`200 OK`):** `Content-Type: application/xml`, `Content-Disposition: attachment; filename="hdfc_tally.xml"`.
+1. **`users`**
+   ```json
+   { "_id": "ObjectId", "email": "ca@firm.in", "password_hash": "$2a$...", "name": "CA Sharma", "created_at": "ISODate" }
+   ```
+2. **`statements`** *(powers both web history & Phase 8 WhatsApp multi-PDF inbox)*
+   ```json
+   {
+     "_id": "ObjectId",
+     "user_id": "ObjectId",
+     "source": "web | whatsapp",
+     "filename": "HDFC_Apr2025.pdf",
+     "bank_ledger_name": "HDFC Bank",
+     "status": "needs_review | exported",
+     "opening_balance": "14109.95",
+     "summary": { "total_rows": 85, "invalid_rows": 0, "is_fully_verified": true, "total_withdrawal": "189017.40", "total_deposit": "182102.39", "closing_balance": "7194.94" },
+     "rows": [ { "id": 0, "date": "2025-04-01", "narration": "...", "withdrawal": "450.00", "deposit": "0.00", "balance": "...", "voucher_type": "Payment", "counter_ledger": "Suspense A/c", "included": true } ],
+     "created_at": "ISODate"
+   }
+   ```
+3. **`ledger_rules`** *(Auto-Fill Ledger Rules — explained below)*
+   ```json
+   { "_id": "ObjectId", "user_id": "ObjectId", "keyword": "BAJAJ", "voucher_type": "Payment", "counter_ledger": "Loan EMI", "created_at": "ISODate" }
+   ```
+4. **`whatsapp_links`** *(Phase 8)*
+   ```json
+   { "_id": "ObjectId", "phone_e164": "+9198XXXXXXXX", "user_id": "ObjectId", "verified_at": "ISODate" }
+   ```
 
 ---
 
-## 3. HDFC Parsing & Validation Strategy
+## 3. What "Auto-Fill Ledger" Means (Simple Example)
 
-### Standard HDFC Statement Columns
-HDFC digital statements follow a consistent 7-column layout:
-`Date | Narration | Chq./Ref.No. | Value Dt | Withdrawal Amt. | Deposit Amt. | Closing Balance`
+Right now, when a CA uploads a bank statement, every normal withdrawal defaults to **`Suspense A/c`**. On an 85-row statement, the CA still has to manually type the real Tally ledger name for recurring items (e.g., `BAJAJ FIN` → `Loan EMI`, `AIRTEL` → `Telephone Expenses`, `GST` → `GST Payable`).
 
-### Rules in `parse_hdfc.py`
-1. **Unlock & Scanned Guard:** Open with `pikepdf` (into `BytesIO`), then `pdfplumber`. If average characters/page `< 50`, return `SCANNED_PDF_UNSUPPORTED`.
-2. **Table Extraction:** Extract tables across all pages with `pdfplumber` (default `lines`, fallback to `text` if HDFC PDF is borderless).
-3. **Date Anchor Rule:** Only start a new row when column `0` matches HDFC's date pattern (`DD/MM/YY` or `DD/MM/YYYY`). This automatically skips HDFC headers, branch addresses, repeated page headers, footers, and statement summaries.
-4. **Multi-Line Narration Stitching:** If a row has an empty column `0` (no date), empty Withdrawal/Deposit/Balance cells, and text in column `1` (Narration) — and isn't a footer/header line — append that text to the previous transaction's `narration`.
-5. **Opening Balance:** Grab the `Opening Balance` value if present in the statement summary/header; otherwise Go derives it from Row 0 (`Row0.Balance + Row0.Withdrawal - Row0.Deposit`) and validates from Row 1 onward.
+With **Auto-Fill Ledger Rules**:
+1. The first time the CA filters rows containing **`BAJAJ`** and assigns **`Loan EMI`**, they can tick **"Save as auto-fill rule"**.
+2. We store `{ keyword: "BAJAJ", counter_ledger: "Loan EMI" }` in MongoDB (`ledger_rules`).
+3. **Next month**, when the CA uploads a new statement, the Go `resolver` checks each row's narration against their saved rules before returning the table — any row containing `BAJAJ` is **automatically pre-filled with `Loan EMI`** instead of `Suspense A/c`.
 
-### Rules in `main.go`
-1. **Indian Number Parsing (`int64` paise):** Strip commas (`1,45,000.00` → `14500000` paise) and handle empty/`-` as `0`. Using integer paise avoids float rounding bugs.
-2. **Running Balance Checksum:** For every row, verify `PrevBalance - Withdrawal + Deposit == CurrentBalance`. Set `is_valid` and `balance_diff` (formatted to 2 decimals).
-3. **Deterministic Classification:**
-   - Narration contains `ATW`, `ATM`, `CASH WDL`, or `SELF` → `Contra` (Counter-Ledger: `Cash`)
-   - `Withdrawal > 0` → `Payment` (Counter-Ledger: `Suspense A/c`)
-   - `Deposit > 0` → `Receipt` (Counter-Ledger: `Suspense A/c`)
+No AI or LLM needed — just fast, predictable keyword matching that saves CAs most of their repetitive typing every month.
 
 ---
 
-## 4. TallyPrime XML Structure & Testing
+## 4. Small, Sequential Build Phases (One by One)
 
-### Bank Statement Mirror Rule & Sign Conventions
-In TallyPrime XML, all `<AMOUNT>` entries in a `<VOUCHER>` must sum to `0.00`:
-- **Debit (Dr):** `<ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>`, `<AMOUNT>-1000.00</AMOUNT>` (negative)
-- **Credit (Cr):** `<ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>`, `<AMOUNT>1000.00</AMOUNT>` (positive)
+### Phase 1 — Core Parser, Balance Math & Local UI *(Done)*
+- Python parser working across HDFC, IDFC FIRST, SCBL, BOB, and synthetic PDFs.
+- Go `/parse` & `/export-xml` with integer-paise balance checksum and TallyPrime Mirror Rule XML.
+- Next.js single page with inline editing on all fields and live balance recalculation.
 
-| Bank PDF Event | Voucher Type | Debit (`Yes`, `-Amount`) | Credit (`No`, `+Amount`) |
-| :--- | :--- | :--- | :--- |
-| **Withdrawal** | `Payment` | Counter-Ledger (`Suspense A/c`) | Bank Ledger (`HDFC Bank`) |
-| **Deposit** | `Receipt` | Bank Ledger (`HDFC Bank`) | Counter-Ledger (`Suspense A/c`) |
-| **ATM / Cash Wdl / Self** | `Contra` | `Cash` | Bank Ledger (`HDFC Bank`) |
+### Phase 2 — Go Architecture Refactor (`api` → `resolver` → `repository`) + MongoDB Atlas Setup
+- Rename `parse_hdfc.py` → `parse_statement.py`.
+- Refactor `backend/main.go` into clean `api/`, `resolver/`, and `repository/` packages.
+- Add MongoDB Atlas driver + `.env` config (`MONGO_URI`, `MONGO_DB`, `JWT_SECRET`) and verify DB connection on startup.
+- Verify existing `/parse` and `/export-xml` work identically after refactor.
 
-### XML Template
-```xml
-<ENVELOPE>
-  <HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>
-  <BODY>
-    <IMPORTDATA>
-      <REQUESTDESC>
-        <REPORTNAME>Vouchers</REPORTNAME>
-      </REQUESTDESC>
-      <REQUESTDATA>
-        <TALLYMESSAGE xmlns:UDF="TallyUDF">
-          <VOUCHER REMOTEID="{uuid}" VCHTYPE="Payment" ACTION="Create" OBJVIEW="Accounting Voucher View">
-            <DATE>20250401</DATE>
-            <EFFECTIVEDATE>20250401</EFFECTIVEDATE>
-            <GUID>{uuid}</GUID>
-            <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
-            <PARTYLEDGERNAME>HDFC Bank</PARTYLEDGERNAME>
-            <NARRATION>UPI-SWIGGY-1234567890 PAYMENT FROM PHONE</NARRATION>
-            <PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>
-            <ISINVOICE>No</ISINVOICE>
-            <ALLLEDGERENTRIES.LIST>
-              <LEDGERNAME>Suspense A/c</LEDGERNAME>
-              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
-              <AMOUNT>-450.00</AMOUNT>
-            </ALLLEDGERENTRIES.LIST>
-            <ALLLEDGERENTRIES.LIST>
-              <LEDGERNAME>HDFC Bank</LEDGERNAME>
-              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-              <AMOUNT>450.00</AMOUNT>
-            </ALLLEDGERENTRIES.LIST>
-          </VOUCHER>
-        </TALLYMESSAGE>
-      </REQUESTDATA>
-    </IMPORTDATA>
-  </BODY>
-</ENVELOPE>
-```
+### Phase 3 — Backend Email + Password Auth
+- `repository/user_repo.go`: create user, find user by email (unique index on `email`).
+- `resolver/auth_resolver.go`: `bcrypt` password hashing/verification + JWT signing/validation.
+- `api/auth_handler.go` & `api/middleware.go`:
+  - `POST /auth/signup` (email, password, name) → returns JWT + user info
+  - `POST /auth/login` (email, password) → returns JWT + user info
+  - `GET /auth/me` (protected) → returns logged-in user
+  - JWT middleware protecting `/parse`, `/export-xml`, and future endpoints.
 
-- **Deterministic `<GUID>` & `<REMOTEID>`:** UUID v5 computed from `{row_id}|{date}|{voucher_type}|{amount_paise}|{narration}` so Phase 2 can support 1-Click Undo (`ACTION="Delete"`).
-- **XML Safety:** Go's `encoding/xml` handles `&`, `<`, `>` escaping in narrations automatically; strip any stray control chars.
-- **TallyPrime Educational Mode Testing (1st, 2nd, 31st dates):** Optional `"Educational Mode"` checkbox on the UI passes `educational_mode: true` to `/export-xml`, which clamps days `3..30` → `02` of the same month so any real HDFC PDF can be imported via `Alt + O` and verified in TallyPrime Educational Mode (0 errors in `tally.imp`, matching `HDFC Bank` closing balance).
+### Phase 4 — Frontend Auth Layer
+- Add `/login` and `/signup` pages in Next.js.
+- Store JWT cleanly and send `Authorization: Bearer <token>` on every API call.
+- Protect `/` (redirect unauthenticated users to `/login`) and add top navbar with user email + **Logout** button.
 
----
+### Phase 5 — Statements Inbox & Persistence (MongoDB `statements`)
+- On `POST /parse`, save the parsed statement JSON to MongoDB `statements` under `user_id` (and still delete the raw PDF immediately).
+- Add endpoints: `GET /statements` (list user's statements), `GET /statements/{id}`, `PUT /statements/{id}` (save edited rows/bank ledger), `DELETE /statements/{id}`.
+- Add a simple **Statements Inbox** sidebar/list in the frontend so users can switch between uploaded statements and resume editing anytime.
 
-## 5. Build Order (3 Tight Milestones)
+### Phase 6 — Search, Bulk Ledger Assign & Auto-Fill Rules
+- Add a search/filter bar above the transaction table + **"Apply Counter-Ledger to all matching rows"** button + **"Save as auto-fill rule"** checkbox.
+- Add `GET /rules`, `POST /rules`, `DELETE /rules/{id}` backed by MongoDB `ledger_rules`.
+- Update `resolver` to automatically apply the user's `ledger_rules` during `POST /parse`.
 
-1. **Milestone 1 — `backend/parse_hdfc.py`:** Test standalone against a real HDFC PDF until every row, wrapped narration, and balance extracts cleanly as JSON.
-2. **Milestone 2 — `backend/main.go`:** Wire `POST /parse` (exec Python + paise checksum + classification) and `POST /export-xml` (Tally XML generation). Test with `curl` and import `hdfc_tally.xml` into TallyPrime Educational Mode.
-3. **Milestone 3 — `frontend/src/app/page.tsx`:** Build the single Next.js page (upload + password field + summary bar + editable table + Download Tally XML button) and run an end-to-end browser test.
+### Phase 7 — TallyPrime Real Import Verification & Production Deploy
+- Test generated `.xml` on a Windows laptop running TallyPrime (confirm 0 errors in `tally.imp`, verify Day Book & Bank Ledger closing balance, test duplicate re-import).
+- Add `backend/Dockerfile` (Go binary + Python `.venv`) and deploy backend to Railway/Fly.io + frontend to Vercel with restricted CORS.
 
----
-
-## 6. Quick Decisions Before Coding
-1. **HDFC sample PDF:** Do you have a real HDFC statement PDF ready to test Milestone 1 right away?
-2. **Tally Ledgers:** Assume `HDFC Bank`, `Cash`, and `Suspense A/c` already exist in your Tally test company (so XML exports vouchers only)?
+### Phase 8 — WhatsApp Multi-PDF Ingestion
+- Add `whatsapp_links` collection + phone linking UI.
+- Add `POST /webhooks/whatsapp` in Go: download PDFs from Meta Media API → parse immediately → apply `ledger_rules` → save to MongoDB `statements` (`source: "whatsapp"`) → delete raw PDFs → reply with web inbox link.
