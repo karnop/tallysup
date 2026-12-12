@@ -3,6 +3,7 @@ module tallysup-backend
 go 1.25.0
 
 require (
+	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
 	github.com/joho/godotenv v1.5.1 // indirect
 	github.com/klauspost/compress v1.20.3 // indirect
 	github.com/xdg-go/scram v1.4.0 // indirect

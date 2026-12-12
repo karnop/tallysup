@@ -22,6 +22,7 @@ func main() {
 	}
 	mongoURI := os.Getenv("MONGO_URI")
 	mongoDB := os.Getenv("MONGO_DB")
+	jwtSecret := os.Getenv("JWT_SECRET")
 	frontendOrigin := os.Getenv("FRONTEND_ORIGIN")
 
 	ctx := context.Background()
@@ -31,8 +32,18 @@ func main() {
 	}
 	defer db.Close(ctx)
 
+	// Repositories
+	userRepo := repository.NewUserRepository(db)
+	if err := userRepo.EnsureIndexes(ctx); err != nil {
+		log.Fatalf("[main] failed to ensure user indexes: %v", err)
+	}
+
+	// Resolvers
+	authRes := resolver.NewAuthResolver(userRepo, jwtSecret)
 	statementRes := resolver.NewStatementResolver()
-	srv := api.NewServer(db, statementRes, frontendOrigin)
+
+	// API Server
+	srv := api.NewServer(db, authRes, statementRes, frontendOrigin)
 
 	addr := ":" + port
 	log.Printf("TallySup Go backend listening on http://localhost%s", addr)

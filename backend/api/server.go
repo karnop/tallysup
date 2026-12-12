@@ -11,16 +11,18 @@ import (
 
 type Server struct {
 	db             *repository.DB
+	authRes        *resolver.AuthResolver
 	statementRes   *resolver.StatementResolver
 	frontendOrigin string
 }
 
-func NewServer(db *repository.DB, statementRes *resolver.StatementResolver, frontendOrigin string) *Server {
+func NewServer(db *repository.DB, authRes *resolver.AuthResolver, statementRes *resolver.StatementResolver, frontendOrigin string) *Server {
 	if frontendOrigin == "" {
 		frontendOrigin = "*"
 	}
 	return &Server{
 		db:             db,
+		authRes:        authRes,
 		statementRes:   statementRes,
 		frontendOrigin: frontendOrigin,
 	}
@@ -28,9 +30,15 @@ func NewServer(db *repository.DB, statementRes *resolver.StatementResolver, fron
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	// Public routes
 	mux.HandleFunc("GET /health", s.handleHealth)
-	mux.HandleFunc("POST /parse", s.handleParse)
-	mux.HandleFunc("POST /export-xml", s.handleExportXML)
+	mux.HandleFunc("POST /auth/signup", s.handleSignup)
+	mux.HandleFunc("POST /auth/login", s.handleLogin)
+
+	// Protected routes (JWT required)
+	mux.HandleFunc("GET /auth/me", s.requireAuth(s.handleMe))
+	mux.HandleFunc("POST /parse", s.requireAuth(s.handleParse))
+	mux.HandleFunc("POST /export-xml", s.requireAuth(s.handleExportXML))
 	return s.withCORS(mux)
 }
 
