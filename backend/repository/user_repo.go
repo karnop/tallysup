@@ -17,11 +17,23 @@ var (
 )
 
 type User struct {
-	ID           bson.ObjectID `bson:"_id,omitempty"`
-	Email        string        `bson:"email"`
-	PasswordHash string        `bson:"password_hash"`
-	Name         string        `bson:"name"`
-	CreatedAt    time.Time     `bson:"created_at"`
+	ID            bson.ObjectID `bson:"_id,omitempty"`
+	Email         string        `bson:"email"`
+	PasswordHash  string        `bson:"password_hash"`
+	Name          string        `bson:"name"`
+	Plan          string        `bson:"plan"`
+	PlanExpiresAt time.Time     `bson:"plan_expires_at"`
+	CreatedAt     time.Time     `bson:"created_at"`
+}
+
+func (u *User) IsPlanActive() bool {
+	if u == nil {
+		return false
+	}
+	if u.Plan == "free" {
+		return true
+	}
+	return !u.PlanExpiresAt.IsZero() && u.PlanExpiresAt.After(time.Now().UTC())
 }
 
 type UserRepository struct {

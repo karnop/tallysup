@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 
 	"github.com/joho/godotenv"
 
@@ -50,8 +51,15 @@ func main() {
 		log.Fatalf("[main] failed to ensure whatsapp indexes: %v", err)
 	}
 
+	trialDays := 14
+	if rawDays := os.Getenv("DEFAULT_TRIAL_DAYS"); rawDays != "" {
+		if parsed, err := strconv.Atoi(rawDays); err == nil && parsed > 0 {
+			trialDays = parsed
+		}
+	}
+
 	// Resolvers
-	authRes := resolver.NewAuthResolver(userRepo, jwtSecret)
+	authRes := resolver.NewAuthResolver(userRepo, jwtSecret, trialDays)
 	statementRes := resolver.NewStatementResolver(stmtRepo, ruleRepo)
 	ruleRes := resolver.NewRuleResolver(ruleRepo)
 	waCfg := resolver.WhatsAppConfig{
@@ -65,7 +73,7 @@ func main() {
 	if waCfg.AppSecret == "" {
 		log.Println("[main] WA_APP_SECRET not set — WhatsApp webhook signature check disabled (local dev)")
 	}
-	waRes := resolver.NewWhatsAppResolver(waCfg, waRepo, statementRes)
+	waRes := resolver.NewWhatsAppResolver(waCfg, waRepo, authRes, statementRes)
 
 	// API Server
 	srv := api.NewServer(db, authRes, statementRes, ruleRes, waRes, frontendOrigin)

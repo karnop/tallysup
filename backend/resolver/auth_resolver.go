@@ -25,10 +25,13 @@ type LoginInput struct {
 }
 
 type UserDTO struct {
-	ID        string    `json:"id"`
-	Email     string    `json:"email"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
+	ID            string    `json:"id"`
+	Email         string    `json:"email"`
+	Name          string    `json:"name"`
+	Plan          string    `json:"plan"`
+	PlanExpiresAt time.Time `json:"plan_expires_at"`
+	IsPlanActive  bool      `json:"is_plan_active"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 type AuthResponse struct {
@@ -39,15 +42,20 @@ type AuthResponse struct {
 type AuthResolver struct {
 	userRepo  *repository.UserRepository
 	jwtSecret []byte
+	trialDays int
 }
 
-func NewAuthResolver(userRepo *repository.UserRepository, jwtSecret string) *AuthResolver {
+func NewAuthResolver(userRepo *repository.UserRepository, jwtSecret string, trialDays int) *AuthResolver {
 	if jwtSecret == "" {
 		jwtSecret = "dev-insecure-jwt-secret-change-me"
+	}
+	if trialDays <= 0 {
+		trialDays = 14
 	}
 	return &AuthResolver{
 		userRepo:  userRepo,
 		jwtSecret: []byte(jwtSecret),
+		trialDays: trialDays,
 	}
 }
 
@@ -72,9 +80,11 @@ func (r *AuthResolver) Signup(ctx context.Context, input SignupInput) (*AuthResp
 	}
 
 	user := &repository.User{
-		Email:        email,
-		PasswordHash: string(hash),
-		Name:         name,
+		Email:         email,
+		PasswordHash:  string(hash),
+		Name:          name,
+		Plan:          "trial",
+		PlanExpiresAt: time.Now().UTC().AddDate(0, 0, r.trialDays),
 	}
 	if err := r.userRepo.Create(ctx, user); err != nil {
 		if errors.Is(err, repository.ErrEmailAlreadyInUse) {
@@ -174,11 +184,39 @@ func (r *AuthResolver) signToken(userID, email string) (string, error) {
 	return tok.SignedString(r.jwtSecret)
 }
 
+func (r *AuthResolver) CheckActivePlan(ctx context.Context, userID string) *AppError {
+	user, err := r.userRepo.FindByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, repository.ErrUserNotFound) {
+			return &AppError{Status: http.StatusUnauthorized, Code: "UNAUTHORIZED", Message: "User session is no longer valid."}
+		}
+		if errors.Is(err, repository.ErrDBNotConfigured) {
+			return nil
+		}
+		return &AppError{Status: http.StatusInternalServerError, Code: "PLAN_CHECK_ERROR", Message: "Failed to verify plan status."}
+	}
+	if !user.IsPlanActive() {
+		return &AppError{
+			Status:  http.StatusPaymentRequired,
+			Code:    "PLAN_EXPIRED",
+			Message: "Your plan is expired, please contact sales.",
+		}
+	}
+	return nil
+}
+
 func toUserDTO(u *repository.User) UserDTO {
+	plan := u.Plan
+	if plan == "" {
+		plan = "trial"
+	}
 	return UserDTO{
-		ID:        u.ID.Hex(),
-		Email:     u.Email,
-		Name:      u.Name,
-		CreatedAt: u.CreatedAt,
+		ID:            u.ID.Hex(),
+		Email:         u.Email,
+		Name:          u.Name,
+		Plan:          plan,
+		PlanExpiresAt: u.PlanExpiresAt,
+		IsPlanActive:  u.IsPlanActive(),
+		CreatedAt:     u.CreatedAt,
 	}
 }

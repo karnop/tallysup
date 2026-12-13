@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { AuthUser } from "@/lib/auth";
+import { BrandLogo } from "./BrandLogo";
 
 interface NavbarProps {
   user: AuthUser;
@@ -37,14 +38,7 @@ export function Navbar({
             {sidebarOpen ? "«" : "»"}
           </button>
 
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-xs font-bold text-brand-fg">
-              L
-            </span>
-            <span className="text-base font-bold tracking-tight text-text-primary">
-              Lekha Desk
-            </span>
-          </div>
+          <BrandLogo size="sm" />
 
           {activeFilename && (
             <div className="hidden items-center gap-2 text-xs text-text-muted sm:flex">
@@ -57,6 +51,30 @@ export function Navbar({
         </div>
 
         <div className="flex items-center gap-2.5">
+          {!user.is_plan_active ? (
+            <Link
+              href="/contact"
+              className="hidden rounded-full bg-danger-soft px-2.5 py-1 text-[11px] font-semibold text-danger-text transition hover:opacity-80 sm:inline-flex"
+            >
+              Plan Expired
+            </Link>
+          ) : user.plan === "trial" && user.plan_expires_at ? (
+            <Link
+              href="/pricing"
+              className="hidden rounded-full bg-warning-soft px-2.5 py-1 text-[11px] font-semibold text-warning-text transition hover:opacity-80 sm:inline-flex"
+            >
+              Trial •{" "}
+              {Math.max(
+                1,
+                Math.ceil(
+                  (new Date(user.plan_expires_at).getTime() - Date.now()) /
+                    (1000 * 60 * 60 * 24)
+                )
+              )}
+              d left
+            </Link>
+          ) : null}
+
           <button
             type="button"
             onClick={onOpenWhatsApp}

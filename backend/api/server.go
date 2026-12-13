@@ -51,10 +51,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /webhooks/whatsapp", s.handleWhatsAppVerify)
 	mux.HandleFunc("POST /webhooks/whatsapp", s.handleWhatsAppWebhook)
 
-	// Protected routes (JWT required)
+	// Protected routes (JWT required; parse & export also require an active plan)
 	mux.HandleFunc("GET /auth/me", s.requireAuth(s.handleMe))
-	mux.HandleFunc("POST /parse", s.requireAuth(s.handleParse))
-	mux.HandleFunc("POST /export-xml", s.requireAuth(s.handleExportXML))
+	mux.HandleFunc("POST /parse", s.requireAuth(s.requireActivePlan(s.handleParse)))
+	mux.HandleFunc("POST /export-xml", s.requireAuth(s.requireActivePlan(s.handleExportXML)))
 
 	// Statements CRUD
 	mux.HandleFunc("GET /statements", s.requireAuth(s.handleListStatements))

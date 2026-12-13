@@ -38,3 +38,14 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		next(w, r.WithContext(ctx))
 	}
 }
+
+func (s *Server) requireActivePlan(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID := UserIDFromContext(r.Context())
+		if appErr := s.authRes.CheckActivePlan(r.Context(), userID); appErr != nil {
+			writeAppError(w, appErr)
+			return
+		}
+		next(w, r)
+	}
+}

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BrandLogo } from "./BrandLogo";
 
 interface AuthShellProps {
   title: string;
@@ -13,14 +14,7 @@ export function AuthShell({ title, subtitle, children, footer }: AuthShellProps)
       {/* Left Brand Showcase Panel */}
       <section className="hidden flex-col justify-between border-r border-showcase-border bg-showcase p-10 text-white lg:col-span-6 lg:flex xl:col-span-7">
         <div>
-          <Link href="/" className="inline-flex items-center gap-2.5">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-sm font-bold text-brand-fg">
-              L
-            </span>
-            <span className="text-lg font-bold tracking-tight text-white">
-              Lekha Desk
-            </span>
-          </Link>
+          <BrandLogo size="md" inverted href="/" />
         </div>
 
         <div className="max-w-lg">
@@ -87,12 +81,9 @@ export function AuthShell({ title, subtitle, children, footer }: AuthShellProps)
       {/* Right Auth Form Panel */}
       <section className="flex flex-col justify-between px-4 py-8 sm:px-8 lg:col-span-6 xl:col-span-5">
         <div className="flex items-center justify-between">
-          <Link href="/" className="inline-flex items-center gap-2 lg:invisible">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-xs font-bold text-brand-fg">
-              L
-            </span>
-            <span className="text-base font-bold text-text-primary">Lekha Desk</span>
-          </Link>
+          <div className="lg:invisible">
+            <BrandLogo size="sm" href="/" />
+          </div>
           <Link
             href="/home"
             className="text-xs font-medium text-text-muted transition hover:text-text-primary"

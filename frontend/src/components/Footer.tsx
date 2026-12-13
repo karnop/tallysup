@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BrandLogo } from "./BrandLogo";
 
 export function Footer() {
   return (
@@ -7,14 +8,7 @@ export function Footer() {
         <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 md:grid-cols-4">
           {/* Brand Column */}
           <div>
-            <Link href="/" className="inline-flex items-center gap-2">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-xs font-bold text-brand-fg">
-                L
-              </span>
-              <span className="text-base font-bold tracking-tight text-text-primary">
-                Lekha Desk
-              </span>
-            </Link>
+            <BrandLogo size="sm" href="/" />
             <p className="mt-3 text-xs leading-relaxed text-text-muted">
               Bank statement PDFs to TallyPrime-ready XML vouchers in seconds. Built for Indian Chartered Accountants.
             </p>

@@ -6,6 +6,9 @@ export const metadata: Metadata = {
   title: "Lekha Desk — Bank Statement PDF to TallyPrime XML",
   description:
     "Convert Indian bank statement PDFs into TallyPrime-ready accounting vouchers in seconds.",
+  icons: {
+    icon: "/logo.png",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

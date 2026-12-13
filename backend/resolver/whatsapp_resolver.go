@@ -54,19 +54,21 @@ type IncomingWAMessage struct {
 type WhatsAppResolver struct {
 	cfg          WhatsAppConfig
 	waRepo       *repository.WhatsAppRepository
+	authRes      *AuthResolver
 	statementRes *StatementResolver
 	httpClient   *http.Client
 }
 
 var linkCodeRe = regexp.MustCompile(`(?i)^link\s+(\d{6})$`)
 
-func NewWhatsAppResolver(cfg WhatsAppConfig, waRepo *repository.WhatsAppRepository, statementRes *StatementResolver) *WhatsAppResolver {
+func NewWhatsAppResolver(cfg WhatsAppConfig, waRepo *repository.WhatsAppRepository, authRes *AuthResolver, statementRes *StatementResolver) *WhatsAppResolver {
 	if cfg.AppPublicURL == "" {
 		cfg.AppPublicURL = "http://localhost:3000"
 	}
 	return &WhatsAppResolver{
 		cfg:          cfg,
 		waRepo:       waRepo,
+		authRes:      authRes,
 		statementRes: statementRes,
 		httpClient:   &http.Client{Timeout: 30 * time.Second},
 	}
@@ -218,6 +220,20 @@ func (r *WhatsAppResolver) handleDocument(ctx context.Context, phone, userID, me
 }
 
 func (r *WhatsAppResolver) processMediaPDF(ctx context.Context, phone, userID, mediaID, filename, password string, isRetry bool) {
+	// Check plan validity before downloading or parsing PDF
+	if r.authRes != nil {
+		if planErr := r.authRes.CheckActivePlan(ctx, userID); planErr != nil && planErr.Code == "PLAN_EXPIRED" {
+			if isRetry {
+				r.waRepo.DeletePendingByPhone(ctx, phone)
+			}
+			r.sendText(ctx, phone, fmt.Sprintf(
+				"Your plan is expired, please contact sales to renew (₹1,999/year): %s/contact",
+				strings.TrimRight(r.cfg.AppPublicURL, "/"),
+			))
+			return
+		}
+	}
+
 	pdfBytes, err := r.downloadMedia(ctx, mediaID)
 	if err != nil {
 		log.Printf("[whatsapp] download media=%s failed: %v", mediaID, err)

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { API_BASE, AuthUser, authHeaders } from "@/lib/auth";
 import {
   LedgerRule,
@@ -379,6 +380,21 @@ export function Workspace({ user, onLogout }: WorkspaceProps) {
         )}
 
         <main className="min-w-0 flex-1 space-y-4">
+          {!user.is_plan_active && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-soft px-4 py-3 text-xs text-danger-text">
+              <div>
+                <span className="font-bold">Your plan is expired, please contact sales.</span>{" "}
+                Renew your annual plan (₹1,999/year) to continue parsing PDFs and exporting TallyPrime XML.
+              </div>
+              <Link
+                href="/contact"
+                className="shrink-0 rounded-lg bg-danger px-3 py-1.5 text-xs font-semibold text-brand-fg transition hover:opacity-90"
+              >
+                Contact Sales →
+              </Link>
+            </div>
+          )}
+
           {error && !uploadModalOpen && (
             <div className="rounded-xl border border-danger-border bg-danger-soft px-4 py-3 text-xs text-danger-text">
               <div className="font-semibold">{error}</div>

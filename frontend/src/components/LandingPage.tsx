@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { DEMO_VIDEOS, DemoLang } from "@/lib/config";
 import { Footer } from "./Footer";
+import { BrandLogo } from "./BrandLogo";
 
 interface LandingPageProps {
   isAuthenticated?: boolean;
@@ -18,14 +19,7 @@ export function LandingPage({ isAuthenticated = false }: LandingPageProps) {
       {/* Minimal Top Bar */}
       <header className="border-b border-border-subtle bg-surface-card/90 backdrop-blur-sm">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4">
-          <Link href="/" className="flex items-center gap-2.5">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-bold text-brand-fg">
-              L
-            </span>
-            <span className="text-lg font-bold tracking-tight text-text-primary">
-              Lekha Desk
-            </span>
-          </Link>
+          <BrandLogo size="md" href="/" />
 
           <div className="flex items-center gap-3">
             {isAuthenticated ? (

@@ -8,6 +8,9 @@ export interface AuthUser {
   id: string;
   email: string;
   name: string;
+  plan: string;
+  plan_expires_at: string;
+  is_plan_active: boolean;
   created_at: string;
 }
 
