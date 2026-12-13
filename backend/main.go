@@ -50,6 +50,10 @@ func main() {
 	if err := waRepo.EnsureIndexes(ctx); err != nil {
 		log.Fatalf("[main] failed to ensure whatsapp indexes: %v", err)
 	}
+	ledgerRepo := repository.NewLedgerRepository(db)
+	if err := ledgerRepo.EnsureIndexes(ctx); err != nil {
+		log.Fatalf("[main] failed to ensure ledger indexes: %v", err)
+	}
 
 	trialDays := 14
 	if rawDays := os.Getenv("DEFAULT_TRIAL_DAYS"); rawDays != "" {
@@ -74,9 +78,10 @@ func main() {
 		log.Println("[main] WA_APP_SECRET not set — WhatsApp webhook signature check disabled (local dev)")
 	}
 	waRes := resolver.NewWhatsAppResolver(waCfg, waRepo, authRes, statementRes)
+	ledgerRes := resolver.NewLedgerResolver(ledgerRepo, ruleRepo)
 
 	// API Server
-	srv := api.NewServer(db, authRes, statementRes, ruleRes, waRes, frontendOrigin)
+	srv := api.NewServer(db, authRes, statementRes, ruleRes, waRes, ledgerRes, frontendOrigin)
 
 	addr := ":" + port
 	log.Printf("Lekha Desk Go backend listening on http://localhost%s", addr)

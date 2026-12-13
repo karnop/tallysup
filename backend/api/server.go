@@ -16,6 +16,7 @@ type Server struct {
 	statementRes   *resolver.StatementResolver
 	ruleRes        *resolver.RuleResolver
 	waRes          *resolver.WhatsAppResolver
+	ledgerRes      *resolver.LedgerResolver
 	frontendOrigin string
 }
 
@@ -25,6 +26,7 @@ func NewServer(
 	statementRes *resolver.StatementResolver,
 	ruleRes *resolver.RuleResolver,
 	waRes *resolver.WhatsAppResolver,
+	ledgerRes *resolver.LedgerResolver,
 	frontendOrigin string,
 ) *Server {
 	if frontendOrigin == "" {
@@ -36,6 +38,7 @@ func NewServer(
 		statementRes:   statementRes,
 		ruleRes:        ruleRes,
 		waRes:          waRes,
+		ledgerRes:      ledgerRes,
 		frontendOrigin: frontendOrigin,
 	}
 }
@@ -71,6 +74,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /whatsapp/status", s.requireAuth(s.handleWhatsAppStatus))
 	mux.HandleFunc("POST /whatsapp/link-code", s.requireAuth(s.handleWhatsAppLinkCode))
 	mux.HandleFunc("DELETE /whatsapp/unlink", s.requireAuth(s.handleWhatsAppUnlink))
+
+	// Tally Master Ledgers Import & List
+	mux.HandleFunc("GET /ledgers", s.requireAuth(s.handleGetLedgers))
+	mux.HandleFunc("POST /ledgers/import", s.requireAuth(s.handleImportLedgers))
 
 	return s.withCORS(mux)
 }

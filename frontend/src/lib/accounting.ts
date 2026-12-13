@@ -43,6 +43,11 @@ export interface LedgerRule {
   created_at: string;
 }
 
+export interface TallyLedger {
+  name: string;
+  parent: string;
+}
+
 export function toPaise(raw: string): number {
   const cleaned = raw.replace(/[^0-9.-]/g, "");
   const num = Number(cleaned);

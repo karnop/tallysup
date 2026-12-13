@@ -8,6 +8,7 @@ import {
   ParseSummary,
   recompute,
   StatementItem,
+  TallyLedger,
   TxRow,
 } from "@/lib/accounting";
 import { Navbar } from "./Navbar";
@@ -31,6 +32,8 @@ export function Workspace({ user, onLogout }: WorkspaceProps) {
   const [inbox, setInbox] = useState<StatementItem[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
   const [rules, setRules] = useState<LedgerRule[]>([]);
+  const [ledgers, setLedgers] = useState<TallyLedger[]>([]);
+  const [importingLedgers, setImportingLedgers] = useState(false);
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activeFilename, setActiveFilename] = useState("");
@@ -79,16 +82,60 @@ export function Workspace({ user, onLogout }: WorkspaceProps) {
     }
   }, [onLogout]);
 
+  const loadLedgers = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/ledgers`, { headers: authHeaders() });
+      if (res.status === 401) {
+        onLogout();
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      setLedgers(Array.isArray(data.ledgers) ? data.ledgers : []);
+    } catch {
+      // ignore
+    }
+  }, [onLogout]);
+
   useEffect(() => {
     loadInbox();
     loadRules();
+    loadLedgers();
     fetch(`${API_BASE}/whatsapp/status`, { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d && typeof d.linked === "boolean") setWaLinked(d.linked);
       })
       .catch(() => {});
-  }, [loadInbox, loadRules]);
+  }, [loadInbox, loadRules, loadLedgers]);
+
+  async function handleImportLedgers(file: File) {
+    setImportingLedgers(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch(`${API_BASE}/ledgers/import`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: form,
+      });
+      if (res.status === 401) {
+        onLogout();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.message || "Failed to import Tally Masters XML.");
+        return;
+      }
+      setLedgers(Array.isArray(data.ledgers) ? data.ledgers : []);
+    } catch {
+      setError("Could not upload Tally Masters XML.");
+    } finally {
+      setImportingLedgers(false);
+    }
+  }
 
   async function handleParse(file: File, password: string): Promise<boolean> {
     setLoading(true);
@@ -372,10 +419,13 @@ export function Workspace({ user, onLogout }: WorkspaceProps) {
             inboxLoading={inboxLoading}
             activeId={activeId}
             rules={rules}
+            ledgers={ledgers}
+            importingLedgers={importingLedgers}
             onRefreshInbox={loadInbox}
             onSelectStatement={openStatement}
             onDeleteStatement={deleteStatement}
             onDeleteRule={deleteRule}
+            onImportLedgers={handleImportLedgers}
           />
         )}
 
@@ -472,6 +522,26 @@ export function Workspace({ user, onLogout }: WorkspaceProps) {
           onUnauthorized={onLogout}
         />
       )}
+
+      {/* Autocomplete datalists populated from imported Tally Master.xml + rules */}
+      <datalist id="tally-all-ledgers">
+        {ledgers.map((l) => (
+          <option key={l.name} value={l.name}>
+            {l.parent ? `${l.name} (${l.parent})` : l.name}
+          </option>
+        ))}
+      </datalist>
+      <datalist id="tally-bank-ledgers">
+        {ledgers
+          .filter(
+            (l) =>
+              l.parent.toLowerCase().includes("bank") ||
+              l.name.toLowerCase().includes("bank")
+          )
+          .map((l) => (
+            <option key={l.name} value={l.name} />
+          ))}
+      </datalist>
     </div>
   );
 }

@@ -1,16 +1,20 @@
 "use client";
 
-import { LedgerRule, StatementItem } from "@/lib/accounting";
+import { useRef } from "react";
+import { LedgerRule, StatementItem, TallyLedger } from "@/lib/accounting";
 
 interface SidebarProps {
   inbox: StatementItem[];
   inboxLoading: boolean;
   activeId: string | null;
   rules: LedgerRule[];
+  ledgers: TallyLedger[];
+  importingLedgers: boolean;
   onRefreshInbox: () => void;
   onSelectStatement: (id: string) => void;
   onDeleteStatement: (id: string) => void;
   onDeleteRule: (id: string) => void;
+  onImportLedgers: (file: File) => void;
 }
 
 export function Sidebar({
@@ -18,11 +22,15 @@ export function Sidebar({
   inboxLoading,
   activeId,
   rules,
+  ledgers,
+  importingLedgers,
   onRefreshInbox,
   onSelectStatement,
   onDeleteStatement,
   onDeleteRule,
+  onImportLedgers,
 }: SidebarProps) {
+  const xmlInputRef = useRef<HTMLInputElement>(null);
   return (
     <aside className="flex w-full shrink-0 flex-col gap-4 lg:w-72">
       {/* Statements Inbox */}
@@ -162,6 +170,36 @@ export function Sidebar({
             ))}
           </ul>
         )}
+      </div>
+      {/* Tally Master Ledgers */}
+      <div className="rounded-xl border border-border-subtle bg-surface-card p-3.5 shadow-xs">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-text-muted">
+            Tally Ledgers ({ledgers.length})
+          </h2>
+          <input
+            ref={xmlInputRef}
+            type="file"
+            accept=".xml,text/xml,application/xml"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onImportLedgers(f);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            disabled={importingLedgers}
+            onClick={() => xmlInputRef.current?.click()}
+            className="rounded-md border border-border-subtle bg-surface-muted px-2 py-1 text-[11px] font-semibold text-text-primary transition hover:bg-border-subtle/60 disabled:opacity-50"
+          >
+            {importingLedgers ? "Importing..." : "Import XML"}
+          </button>
+        </div>
+        <p className="text-[11px] leading-snug text-text-muted">
+          In TallyPrime: <span className="font-mono font-semibold text-text-primary">Alt+E → Masters → XML</span>. Enables exact ledger autocomplete.
+        </p>
       </div>
     </aside>
   );

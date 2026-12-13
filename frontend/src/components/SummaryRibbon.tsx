@@ -93,6 +93,7 @@ export function SummaryRibbon({
             </label>
             <input
               type="text"
+              list="tally-bank-ledgers"
               value={bankLedger}
               onChange={(e) => onChangeBankLedger(e.target.value)}
               className="w-52 rounded-lg border border-border-subtle bg-surface-card px-2.5 py-1.5 text-xs font-semibold text-text-primary focus:border-brand focus:outline-none"

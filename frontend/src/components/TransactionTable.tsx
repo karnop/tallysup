@@ -137,6 +137,7 @@ export function TransactionTable({
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
+              list="tally-all-ledgers"
               value={bulkLedger}
               onChange={(e) => setBulkLedger(e.target.value)}
               placeholder="Counter-Ledger (e.g. Loan EMI)"
@@ -301,6 +302,7 @@ export function TransactionTable({
                   <td className="px-2 py-1">
                     <input
                       type="text"
+                      list="tally-all-ledgers"
                       value={row.counter_ledger}
                       onChange={(e) =>
                         onUpdateRow(row.id, { counter_ledger: e.target.value })
