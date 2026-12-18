@@ -6,51 +6,33 @@ import { BrandLogo } from "./BrandLogo";
 
 interface NavbarProps {
   user: AuthUser;
-  activeFilename?: string;
-  sidebarOpen: boolean;
   waLinked: boolean;
-  onToggleSidebar: () => void;
-  onOpenUpload: () => void;
+  onOpenUpload?: () => void;
   onOpenWhatsApp: () => void;
   onLogout: () => void;
+  leftSlot?: React.ReactNode;
+  rightSlot?: React.ReactNode;
 }
 
 export function Navbar({
   user,
-  activeFilename,
-  sidebarOpen,
   waLinked,
-  onToggleSidebar,
   onOpenUpload,
   onOpenWhatsApp,
   onLogout,
+  leftSlot,
+  rightSlot,
 }: NavbarProps) {
   return (
     <header className="sticky top-0 z-20 border-b border-border-subtle bg-surface-card">
-      <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-4 px-4">
+      <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-3 px-4">
         <div className="flex min-w-0 items-center gap-3">
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
-            className="rounded-lg border border-border-subtle bg-surface-card px-2 py-1 text-xs font-semibold text-text-muted transition hover:bg-surface-muted hover:text-text-primary"
-          >
-            {sidebarOpen ? "«" : "»"}
-          </button>
-
-          <BrandLogo size="sm" />
-
-          {activeFilename && (
-            <div className="hidden items-center gap-2 text-xs text-text-muted sm:flex">
-              <span>/</span>
-              <span className="max-w-[260px] truncate font-medium text-text-primary">
-                {activeFilename}
-              </span>
-            </div>
-          )}
+          {leftSlot ? leftSlot : <BrandLogo size="sm" href="/" />}
         </div>
 
         <div className="flex items-center gap-2.5">
+          {rightSlot}
+
           {!user.is_plan_active ? (
             <Link
               href="/contact"
@@ -85,27 +67,22 @@ export function Navbar({
                 waLinked ? "bg-accent" : "bg-text-muted/40"
               }`}
             />
-            WhatsApp
+            <span className="hidden sm:inline">WhatsApp</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenUpload}
-            className="rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-brand-fg transition hover:bg-brand-hover"
-          >
-            + Upload PDF
-          </button>
+          {onOpenUpload && (
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-brand-fg transition hover:bg-brand-hover"
+            >
+              + Upload PDF
+            </button>
+          )}
 
-          <Link
-            href="/home"
-            className="hidden text-xs font-medium text-text-muted transition hover:text-text-primary md:inline"
-          >
-            Demo
-          </Link>
+          <div className="hidden h-5 w-px bg-border-subtle md:block" />
 
-          <div className="hidden h-5 w-px bg-border-subtle sm:block" />
-
-          <div className="hidden text-right sm:block">
+          <div className="hidden text-right md:block">
             <div className="text-xs font-semibold leading-tight text-text-primary">
               {user.name}
             </div>

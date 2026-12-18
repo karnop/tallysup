@@ -90,26 +90,40 @@ func (r *StatementRepository) Create(ctx context.Context, stmt *Statement) error
 	return err
 }
 
-func (r *StatementRepository) ListByUser(ctx context.Context, userID string) ([]Statement, error) {
+func (r *StatementRepository) ListByUser(ctx context.Context, userID string, page, limit int64) ([]Statement, int64, error) {
 	if r.col == nil {
-		return nil, ErrDBNotConfigured
+		return nil, 0, ErrDBNotConfigured
 	}
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 20
+	}
+
+	filter := bson.M{"user_id": userID}
+	total, err := r.col.CountDocuments(ctx, filter)
+	if err != nil {
+		return nil, 0, err
+	}
+
 	opts := options.Find().
 		SetSort(bson.D{{Key: "created_at", Value: -1}}).
 		SetProjection(bson.M{"rows": 0}).
-		SetLimit(100)
+		SetSkip((page - 1) * limit).
+		SetLimit(limit)
 
-	cur, err := r.col.Find(ctx, bson.M{"user_id": userID}, opts)
+	cur, err := r.col.Find(ctx, filter, opts)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer cur.Close(ctx)
 
 	var out []Statement
 	if err := cur.All(ctx, &out); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return out, nil
+	return out, total, nil
 }
 
 func (r *StatementRepository) FindByID(ctx context.Context, hexID, userID string) (*Statement, error) {
@@ -157,6 +171,29 @@ func (r *StatementRepository) Update(ctx context.Context, hexID, userID, bankLed
 		return nil, err
 	}
 	return &updated, nil
+}
+
+func (r *StatementRepository) Rename(ctx context.Context, hexID, userID, filename string) error {
+	if r.col == nil {
+		return ErrDBNotConfigured
+	}
+	oid, err := bson.ObjectIDFromHex(hexID)
+	if err != nil {
+		return ErrStatementNotFound
+	}
+	res, err := r.col.UpdateOne(ctx, bson.M{"_id": oid, "user_id": userID}, bson.M{
+		"$set": bson.M{
+			"filename":   filename,
+			"updated_at": time.Now().UTC(),
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if res.MatchedCount == 0 {
+		return ErrStatementNotFound
+	}
+	return nil
 }
 
 func (r *StatementRepository) MarkExported(ctx context.Context, hexID, userID string) error {

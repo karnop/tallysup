@@ -2,20 +2,24 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { API_BASE, AuthUser, authHeaders } from "@/lib/auth";
+import { useRouter } from "next/navigation";
 import {
-  LedgerRule,
-  ParseSummary,
-  recompute,
-  StatementItem,
-  TallyLedger,
-  TxRow,
-} from "@/lib/accounting";
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FileSpreadsheet,
+  FileText,
+  Landmark,
+  Pencil,
+  Receipt,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
+import { API_BASE, AuthUser, authHeaders } from "@/lib/auth";
+import { StatementItem } from "@/lib/accounting";
 import { Navbar } from "./Navbar";
-import { Sidebar } from "./Sidebar";
 import { UploadForm } from "./UploadModal";
-import { SummaryRibbon } from "./SummaryRibbon";
-import { TransactionTable } from "./TransactionTable";
 import { WhatsAppModal } from "./WhatsAppModal";
 
 interface WorkspaceProps {
@@ -23,125 +27,110 @@ interface WorkspaceProps {
   onLogout: () => void;
 }
 
+const PAGE_LIMIT = 20;
+
+interface GroupedStatements {
+  label: string;
+  items: StatementItem[];
+}
+
+function groupByDate(items: StatementItem[]): GroupedStatements[] {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfYesterday = new Date(startOfToday);
+  startOfYesterday.setDate(startOfToday.getDate() - 1);
+  const startOfLast7 = new Date(startOfToday);
+  startOfLast7.setDate(startOfToday.getDate() - 7);
+  const startOfLastMonth = new Date(startOfToday);
+  startOfLastMonth.setDate(startOfToday.getDate() - 30);
+
+  const buckets: Record<string, StatementItem[]> = {
+    Today: [],
+    Yesterday: [],
+    "Last 7 Days": [],
+    "Last Month": [],
+    Earlier: [],
+  };
+
+  for (const item of items) {
+    const dt = new Date(item.created_at);
+    if (dt >= startOfToday) {
+      buckets["Today"].push(item);
+    } else if (dt >= startOfYesterday) {
+      buckets["Yesterday"].push(item);
+    } else if (dt >= startOfLast7) {
+      buckets["Last 7 Days"].push(item);
+    } else if (dt >= startOfLastMonth) {
+      buckets["Last Month"].push(item);
+    } else {
+      buckets["Earlier"].push(item);
+    }
+  }
+
+  return (["Today", "Yesterday", "Last 7 Days", "Last Month", "Earlier"] as const)
+    .filter((label) => buckets[label].length > 0)
+    .map((label) => ({ label, items: buckets[label] }));
+}
+
 export function Workspace({ user, onLogout }: WorkspaceProps) {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const router = useRouter();
+
+  const [statements, setStatements] = useState<StatementItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [listLoading, setListLoading] = useState(true);
+
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [waModalOpen, setWaModalOpen] = useState(false);
   const [waLinked, setWaLinked] = useState(false);
 
-  const [inbox, setInbox] = useState<StatementItem[]>([]);
-  const [inboxLoading, setInboxLoading] = useState(false);
-  const [rules, setRules] = useState<LedgerRule[]>([]);
-  const [ledgers, setLedgers] = useState<TallyLedger[]>([]);
-  const [importingLedgers, setImportingLedgers] = useState(false);
-
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [activeFilename, setActiveFilename] = useState("");
-  const [bankLedger, setBankLedger] = useState("HDFC Bank");
-  const [educationalMode, setEducationalMode] = useState(false);
-  const [openingBalance, setOpeningBalance] = useState("");
-  const [rows, setRows] = useState<TxRow[]>([]);
-  const [summary, setSummary] = useState<ParseSummary | null>(null);
-
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
-  const [dirty, setDirty] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [debugLogs, setDebugLogs] = useState<string[]>([]);
 
-  const loadInbox = useCallback(async () => {
-    setInboxLoading(true);
-    try {
-      const res = await fetch(`${API_BASE}/statements`, { headers: authHeaders() });
-      if (res.status === 401) {
-        onLogout();
-        return;
-      }
-      if (!res.ok) return;
-      const data = await res.json();
-      setInbox(Array.isArray(data.statements) ? data.statements : []);
-    } finally {
-      setInboxLoading(false);
-    }
-  }, [onLogout]);
+  // Inline card rename state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [renaming, setRenaming] = useState(false);
 
-  const loadRules = useCallback(async () => {
-    try {
-      const res = await fetch(`${API_BASE}/rules`, { headers: authHeaders() });
-      if (res.status === 401) {
-        onLogout();
-        return;
+  const loadStatements = useCallback(
+    async (targetPage: number) => {
+      setListLoading(true);
+      try {
+        const res = await fetch(
+          `${API_BASE}/statements?page=${targetPage}&limit=${PAGE_LIMIT}`,
+          { headers: authHeaders() }
+        );
+        if (res.status === 401) {
+          onLogout();
+          return;
+        }
+        if (!res.ok) return;
+        const data = await res.json();
+        setStatements(Array.isArray(data.statements) ? data.statements : []);
+        setTotalPages(typeof data.total_pages === "number" ? data.total_pages : 1);
+        setPage(typeof data.page === "number" ? data.page : targetPage);
+      } finally {
+        setListLoading(false);
       }
-      if (!res.ok) return;
-      const data = await res.json();
-      setRules(Array.isArray(data.rules) ? data.rules : []);
-    } catch {
-      // ignore
-    }
-  }, [onLogout]);
-
-  const loadLedgers = useCallback(async () => {
-    try {
-      const res = await fetch(`${API_BASE}/ledgers`, { headers: authHeaders() });
-      if (res.status === 401) {
-        onLogout();
-        return;
-      }
-      if (!res.ok) return;
-      const data = await res.json();
-      setLedgers(Array.isArray(data.ledgers) ? data.ledgers : []);
-    } catch {
-      // ignore
-    }
-  }, [onLogout]);
+    },
+    [onLogout]
+  );
 
   useEffect(() => {
-    loadInbox();
-    loadRules();
-    loadLedgers();
+    loadStatements(1);
     fetch(`${API_BASE}/whatsapp/status`, { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d && typeof d.linked === "boolean") setWaLinked(d.linked);
       })
       .catch(() => {});
-  }, [loadInbox, loadRules, loadLedgers]);
-
-  async function handleImportLedgers(file: File) {
-    setImportingLedgers(true);
-    setError(null);
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      const res = await fetch(`${API_BASE}/ledgers/import`, {
-        method: "POST",
-        headers: authHeaders(),
-        body: form,
-      });
-      if (res.status === 401) {
-        onLogout();
-        return;
-      }
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.message || "Failed to import Tally Masters XML.");
-        return;
-      }
-      setLedgers(Array.isArray(data.ledgers) ? data.ledgers : []);
-    } catch {
-      setError("Could not upload Tally Masters XML.");
-    } finally {
-      setImportingLedgers(false);
-    }
-  }
+  }, [loadStatements]);
 
   async function handleParse(file: File, password: string): Promise<boolean> {
-    setLoading(true);
+    setUploading(true);
     setError(null);
     setDebugLogs([]);
-    setSavedNotice(false);
     try {
       const form = new FormData();
       form.append("file", file);
@@ -162,247 +151,69 @@ export function Workspace({ user, onLogout }: WorkspaceProps) {
         setDebugLogs(Array.isArray(data.debug) ? data.debug : []);
         return false;
       }
-      const initialRows: TxRow[] = (data.rows || []).map((r: TxRow) => ({
-        ...r,
-        included: r.included ?? true,
-      }));
-      setActiveId(data.id || null);
-      setActiveFilename(data.filename || file.name);
-      setBankLedger(data.bank_ledger_name || "HDFC Bank");
-      setOpeningBalance(data.opening_balance || data.summary?.opening_balance || "");
-      setSummary(data.summary);
-      setRows(initialRows);
-      setDirty(false);
-      loadInbox();
+      if (data.id) {
+        router.push(`/statements/${data.id}`);
+      } else {
+        loadStatements(1);
+      }
       return true;
     } catch {
-      setError("Could not connect to Go backend on localhost:8080.");
+      setError("Could not connect to backend.");
       return false;
     } finally {
-      setLoading(false);
+      setUploading(false);
     }
   }
 
-  async function openStatement(id: string) {
-    setLoading(true);
-    setError(null);
-    setDebugLogs([]);
-    setSavedNotice(false);
-    try {
-      const res = await fetch(`${API_BASE}/statements/${id}`, {
-        headers: authHeaders(),
-      });
-      if (res.status === 401) {
-        onLogout();
-        return;
-      }
-      const data: StatementItem & { message?: string } = await res.json();
-      if (!res.ok) {
-        setError(data.message || "Failed to load statement.");
-        return;
-      }
-      setActiveId(data.id);
-      setActiveFilename(data.filename);
-      setBankLedger(data.bank_ledger_name || "HDFC Bank");
-      setOpeningBalance(data.opening_balance || data.summary?.opening_balance || "");
-      setSummary(data.summary);
-      setRows((data.rows || []).map((r) => ({ ...r, included: r.included ?? true })));
-      setDirty(false);
-    } catch {
-      setError("Failed to load statement from backend.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function deleteStatement(id: string) {
-    try {
-      const res = await fetch(`${API_BASE}/statements/${id}`, {
-        method: "DELETE",
-        headers: authHeaders(),
-      });
-      if (res.status === 401) {
-        onLogout();
-        return;
-      }
-      if (!res.ok) return;
-      setInbox((prev) => prev.filter((s) => s.id !== id));
-      if (activeId === id) {
-        setActiveId(null);
-        setActiveFilename("");
-        setRows([]);
-        setSummary(null);
-        setDirty(false);
-      }
-    } catch {
-      setError("Failed to delete statement.");
-    }
-  }
-
-  async function deleteRule(id: string) {
-    try {
-      const res = await fetch(`${API_BASE}/rules/${id}`, {
-        method: "DELETE",
-        headers: authHeaders(),
-      });
-      if (res.status === 401) {
-        onLogout();
-        return;
-      }
-      if (!res.ok) return;
-      setRules((prev) => prev.filter((r) => r.id !== id));
-    } catch {
-      setError("Failed to delete rule.");
-    }
-  }
-
-  function updateRow(id: number, patch: Partial<TxRow>, shouldRecompute = false) {
-    setDirty(true);
-    setSavedNotice(false);
-    setRows((prev) => {
-      const next = prev.map((r) => (r.id === id ? { ...r, ...patch } : r));
-      if (!shouldRecompute) return next;
-      const result = recompute(next, openingBalance);
-      setSummary(result.summary);
-      return result.rows;
-    });
-  }
-
-  function toggleAll(checked: boolean) {
-    setDirty(true);
-    setSavedNotice(false);
-    setRows((prev) => {
-      const next = prev.map((r) => ({ ...r, included: checked }));
-      const result = recompute(next, openingBalance);
-      setSummary(result.summary);
-      return result.rows;
-    });
-  }
-
-  async function handleBulkApply(
-    keyword: string,
-    counterLedger: string,
-    voucherType: "" | "Payment" | "Receipt" | "Contra",
-    saveAsRule: boolean
-  ) {
-    const kwUpper = keyword.toUpperCase();
-    setRows((prev) =>
-      prev.map((r) => {
-        if (!r.narration.toUpperCase().includes(kwUpper)) return r;
-        return {
-          ...r,
-          counter_ledger: counterLedger,
-          voucher_type: voucherType || r.voucher_type,
-        };
-      })
-    );
-    setDirty(true);
-    setSavedNotice(false);
-
-    if (saveAsRule && keyword.length >= 2) {
-      const res = await fetch(`${API_BASE}/rules`, {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          keyword,
-          counter_ledger: counterLedger,
-          voucher_type: voucherType,
-        }),
-      });
-      if (res.status === 401) {
-        onLogout();
-        return;
-      }
-      if (res.ok) loadRules();
-    }
-  }
-
-  async function handleSaveChanges() {
-    if (!activeId || !summary) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch(`${API_BASE}/statements/${activeId}`, {
-        method: "PUT",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          bank_ledger_name: bankLedger.trim() || "HDFC Bank",
-          summary,
-          rows,
-        }),
-      });
-      if (res.status === 401) {
-        onLogout();
-        return;
-      }
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.message || "Failed to save changes.");
-        return;
-      }
-      setDirty(false);
-      setSavedNotice(true);
-      loadInbox();
-    } catch {
-      setError("Could not save changes to backend.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleExportXML() {
-    const activeRows = rows.filter((r) => r.included);
-    if (activeRows.length === 0) {
-      setError("Select at least one row to export.");
+  async function handleRenameSubmit(id: string) {
+    const trimmed = editingName.trim();
+    if (!trimmed) {
+      setEditingId(null);
       return;
     }
-    setExporting(true);
-    setError(null);
+    setRenaming(true);
     try {
-      const res = await fetch(`${API_BASE}/export-xml`, {
-        method: "POST",
+      const res = await fetch(`${API_BASE}/statements/${id}/rename`, {
+        method: "PATCH",
         headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          statement_id: activeId || "",
-          bank_ledger_name: bankLedger.trim() || "HDFC Bank",
-          educational_mode: educationalMode,
-          rows: activeRows,
-        }),
+        body: JSON.stringify({ filename: trimmed }),
       });
       if (res.status === 401) {
         onLogout();
         return;
       }
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        setError(errData.message || "Failed to export Tally XML.");
-        return;
+      if (res.ok) {
+        setStatements((prev) =>
+          prev.map((s) => (s.id === id ? { ...s, filename: trimmed } : s))
+        );
       }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "tally_vouchers.xml";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      loadInbox();
-    } catch {
-      setError("Export failed. Check that Go backend is running.");
     } finally {
-      setExporting(false);
+      setRenaming(false);
+      setEditingId(null);
     }
   }
+
+  async function handleDelete(id: string) {
+    const res = await fetch(`${API_BASE}/statements/${id}`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    if (res.status === 401) {
+      onLogout();
+      return;
+    }
+    if (res.ok) {
+      loadStatements(page);
+    }
+  }
+
+  const groups = groupByDate(statements);
 
   return (
     <div className="min-h-screen bg-surface-page">
       <Navbar
         user={user}
-        activeFilename={activeFilename}
-        sidebarOpen={sidebarOpen}
         waLinked={waLinked}
-        onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onOpenUpload={() => {
           setError(null);
           setDebugLogs([]);
@@ -412,102 +223,223 @@ export function Workspace({ user, onLogout }: WorkspaceProps) {
         onLogout={onLogout}
       />
 
-      <div className="mx-auto flex max-w-[1600px] flex-col gap-5 px-4 py-5 lg:flex-row">
-        {sidebarOpen && (
-          <Sidebar
-            inbox={inbox}
-            inboxLoading={inboxLoading}
-            activeId={activeId}
-            rules={rules}
-            ledgers={ledgers}
-            importingLedgers={importingLedgers}
-            onRefreshInbox={loadInbox}
-            onSelectStatement={openStatement}
-            onDeleteStatement={deleteStatement}
-            onDeleteRule={deleteRule}
-            onImportLedgers={handleImportLedgers}
-          />
+      {/* Horizontal Category Bar (Google Drive / Docs style) */}
+      <div className="border-b border-border-subtle bg-surface-card">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4">
+          <div className="flex items-center gap-4 overflow-x-auto sm:gap-6">
+            <div className="relative flex shrink-0 items-center gap-2 py-3.5 text-xs font-semibold text-brand sm:text-sm">
+              <Landmark className="h-4 w-4" />
+              <span>Bank Statements</span>
+              <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-brand" />
+            </div>
+
+            {(
+              [
+                { id: "receipts", label: "Receipts", Icon: Receipt },
+                { id: "invoices", label: "Invoices", Icon: FileText },
+                { id: "gst", label: "GST Returns", Icon: FileSpreadsheet },
+              ] as const
+            ).map(({ id, label, Icon }) => (
+              <span
+                key={id}
+                aria-disabled="true"
+                className="flex shrink-0 cursor-default select-none items-center gap-1.5 py-3.5 text-xs font-normal text-text-muted/50 sm:text-sm"
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
+                <span className="text-[10px]">(Soon)</span>
+              </span>
+            ))}
+          </div>
+
+          {statements.length > 0 && (
+            <button
+              type="button"
+              onClick={() => loadStatements(page)}
+              title="Refresh statements"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-card px-2.5 py-1.5 text-xs font-medium text-text-muted transition hover:bg-surface-muted hover:text-text-primary"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${listLoading ? "animate-spin" : ""}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main Drive Content */}
+      <main className="mx-auto max-w-6xl px-4 py-7">
+        {!user.is_plan_active && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-soft px-4 py-3 text-xs text-danger-text">
+            <div>
+              <span className="font-bold">Your plan is expired, please contact sales.</span>{" "}
+              Renew your annual plan (₹1,999/year) to continue parsing PDFs and exporting TallyPrime XML.
+            </div>
+            <Link
+              href="/contact"
+              className="shrink-0 rounded-lg bg-danger px-3 py-1.5 text-xs font-semibold text-brand-fg transition hover:opacity-90"
+            >
+              Contact Sales →
+            </Link>
+          </div>
         )}
 
-        <main className="min-w-0 flex-1 space-y-4">
-          {!user.is_plan_active && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-border bg-danger-soft px-4 py-3 text-xs text-danger-text">
-              <div>
-                <span className="font-bold">Your plan is expired, please contact sales.</span>{" "}
-                Renew your annual plan (₹1,999/year) to continue parsing PDFs and exporting TallyPrime XML.
+        {listLoading && statements.length === 0 ? (
+          <div className="py-20 text-center text-sm text-text-muted">
+            Loading your bank statements...
+          </div>
+        ) : statements.length === 0 ? (
+          <div className="mx-auto max-w-2xl py-8">
+            <UploadForm
+              loading={uploading}
+              error={error}
+              debugLogs={debugLogs}
+              onParse={handleParse}
+            />
+          </div>
+        ) : (
+          <div className="space-y-8">
+            {/* Clean Google Docs-style Grouped Statement Boxes */}
+            {groups.map((group) => (
+              <section key={group.label}>
+                <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-text-muted">
+                  {group.label}
+                </h2>
+
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {group.items.map((item) => {
+                    const isEditing = editingId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className="group flex items-center gap-3 rounded-xl border border-border-subtle bg-surface-card px-4 py-3.5 shadow-2xs transition hover:border-brand/40 hover:shadow-sm"
+                      >
+                        {/* Bank Statement Icon */}
+                        <Link
+                          href={`/statements/${item.id}`}
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-brand transition group-hover:bg-brand group-hover:text-brand-fg"
+                          aria-label={`Open ${item.filename}`}
+                        >
+                          <Landmark className="h-5 w-5" />
+                        </Link>
+
+                        {/* Statement Name or Inline Rename with Save Button */}
+                        <div className="min-w-0 flex-1">
+                          {isEditing ? (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                handleRenameSubmit(item.id);
+                              }}
+                              className="flex items-center gap-1.5"
+                            >
+                              <input
+                                type="text"
+                                autoFocus
+                                value={editingName}
+                                disabled={renaming}
+                                onChange={(e) => setEditingName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Escape") setEditingId(null);
+                                }}
+                                className="min-w-0 flex-1 rounded-md border border-brand bg-surface-page px-2 py-1 text-xs font-semibold text-text-primary focus:outline-none"
+                              />
+                              <button
+                                type="submit"
+                                disabled={renaming || !editingName.trim()}
+                                title="Save name"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-brand px-2 py-1 text-[11px] font-semibold text-brand-fg transition hover:bg-brand-hover disabled:opacity-50"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingId(null)}
+                                title="Cancel"
+                                className="rounded-md p-1 text-text-muted transition hover:bg-surface-muted hover:text-text-primary"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </form>
+                          ) : (
+                            <Link
+                              href={`/statements/${item.id}`}
+                              className="block truncate text-sm font-semibold text-text-primary hover:underline"
+                              title={item.filename}
+                            >
+                              {item.filename}
+                            </Link>
+                          )}
+                        </div>
+
+                        {/* Action Buttons: Edit Name + Delete (Dustbin) */}
+                        {!isEditing && (
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              title="Edit name"
+                              onClick={() => {
+                                setEditingId(item.id);
+                                setEditingName(item.filename);
+                              }}
+                              className="rounded-lg p-1.5 text-text-muted transition hover:bg-surface-muted hover:text-text-primary"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete statement"
+                              onClick={() => handleDelete(item.id)}
+                              className="rounded-lg p-1.5 text-text-muted transition hover:bg-danger-soft hover:text-danger"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+
+            {/* Pagination Controls */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-border-subtle pt-4">
+                <button
+                  type="button"
+                  disabled={page <= 1 || listLoading}
+                  onClick={() => loadStatements(page - 1)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-surface-card px-3.5 py-2 text-xs font-semibold text-text-primary transition hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Previous
+                </button>
+
+                <span className="text-xs font-medium text-text-muted">
+                  Page <span className="font-bold text-text-primary">{page}</span> of{" "}
+                  <span className="font-bold text-text-primary">{totalPages}</span>
+                </span>
+
+                <button
+                  type="button"
+                  disabled={page >= totalPages || listLoading}
+                  onClick={() => loadStatements(page + 1)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-surface-card px-3.5 py-2 text-xs font-semibold text-text-primary transition hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </button>
               </div>
-              <Link
-                href="/contact"
-                className="shrink-0 rounded-lg bg-danger px-3 py-1.5 text-xs font-semibold text-brand-fg transition hover:opacity-90"
-              >
-                Contact Sales →
-              </Link>
-            </div>
-          )}
-
-          {error && !uploadModalOpen && (
-            <div className="rounded-xl border border-danger-border bg-danger-soft px-4 py-3 text-xs text-danger-text">
-              <div className="font-semibold">{error}</div>
-              {debugLogs.length > 0 && (
-                <details className="mt-2">
-                  <summary className="cursor-pointer font-semibold underline">
-                    Show parser debug logs ({debugLogs.length})
-                  </summary>
-                  <pre className="mt-2 max-h-40 overflow-auto rounded bg-surface-card/70 p-2 font-mono text-[11px]">
-                    {debugLogs.join("\n")}
-                  </pre>
-                </details>
-              )}
-            </div>
-          )}
-
-          {!summary ? (
-            <div className="mx-auto max-w-2xl py-8">
-              <UploadForm
-                loading={loading}
-                error={error}
-                debugLogs={debugLogs}
-                onParse={handleParse}
-              />
-            </div>
-          ) : (
-            <>
-              <SummaryRibbon
-                summary={summary}
-                totalParsedRows={rows.length}
-                bankLedger={bankLedger}
-                educationalMode={educationalMode}
-                hasActiveStatement={Boolean(activeId)}
-                dirty={dirty}
-                saving={saving}
-                savedNotice={savedNotice}
-                exporting={exporting}
-                onChangeBankLedger={(val) => {
-                  setBankLedger(val);
-                  setDirty(true);
-                  setSavedNotice(false);
-                }}
-                onChangeEducationalMode={setEducationalMode}
-                onSave={handleSaveChanges}
-                onExportXML={handleExportXML}
-              />
-
-              <TransactionTable
-                rows={rows}
-                invalidCount={summary.invalid_rows}
-                onUpdateRow={updateRow}
-                onToggleAll={toggleAll}
-                onBulkApply={handleBulkApply}
-              />
-            </>
-          )}
-        </main>
-      </div>
+            )}
+          </div>
+        )}
+      </main>
 
       {uploadModalOpen && (
         <UploadForm
           isModal
-          loading={loading}
+          loading={uploading}
           error={error}
           debugLogs={debugLogs}
           onParse={handleParse}
@@ -522,26 +454,6 @@ export function Workspace({ user, onLogout }: WorkspaceProps) {
           onUnauthorized={onLogout}
         />
       )}
-
-      {/* Autocomplete datalists populated from imported Tally Master.xml + rules */}
-      <datalist id="tally-all-ledgers">
-        {ledgers.map((l) => (
-          <option key={l.name} value={l.name}>
-            {l.parent ? `${l.name} (${l.parent})` : l.name}
-          </option>
-        ))}
-      </datalist>
-      <datalist id="tally-bank-ledgers">
-        {ledgers
-          .filter(
-            (l) =>
-              l.parent.toLowerCase().includes("bank") ||
-              l.name.toLowerCase().includes("bank")
-          )
-          .map((l) => (
-            <option key={l.name} value={l.name} />
-          ))}
-      </datalist>
     </div>
   );
 }

@@ -52,6 +52,14 @@ type StatementDTO struct {
 	UpdatedAt      time.Time    `json:"updated_at"`
 }
 
+type StatementListResult struct {
+	Statements []StatementDTO `json:"statements"`
+	Total      int64          `json:"total"`
+	Page       int64          `json:"page"`
+	Limit      int64          `json:"limit"`
+	TotalPages int64          `json:"total_pages"`
+}
+
 type UpdateStatementInput struct {
 	BankLedgerName string       `json:"bank_ledger_name"`
 	Summary        ParseSummary `json:"summary"`
@@ -339,11 +347,23 @@ func (r *StatementResolver) ParsePDF(ctx context.Context, userID, source string,
 	return &dto, nil
 }
 
-func (r *StatementResolver) ListStatements(ctx context.Context, userID string) ([]StatementDTO, *AppError) {
-	items, err := r.stmtRepo.ListByUser(ctx, userID)
+func (r *StatementResolver) ListStatements(ctx context.Context, userID string, page, limit int64) (*StatementListResult, *AppError) {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 20
+	}
+	items, total, err := r.stmtRepo.ListByUser(ctx, userID, page, limit)
 	if err != nil {
 		if errors.Is(err, repository.ErrDBNotConfigured) {
-			return []StatementDTO{}, nil
+			return &StatementListResult{
+				Statements: []StatementDTO{},
+				Total:      0,
+				Page:       page,
+				Limit:      limit,
+				TotalPages: 1,
+			}, nil
 		}
 		return nil, &AppError{Status: http.StatusInternalServerError, Code: "LIST_ERROR", Message: "Failed to load statements."}
 	}
@@ -351,7 +371,31 @@ func (r *StatementResolver) ListStatements(ctx context.Context, userID string) (
 	for i := range items {
 		out = append(out, toStatementDTO(&items[i], false))
 	}
-	return out, nil
+	totalPages := (total + limit - 1) / limit
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	return &StatementListResult{
+		Statements: out,
+		Total:      total,
+		Page:       page,
+		Limit:      limit,
+		TotalPages: totalPages,
+	}, nil
+}
+
+func (r *StatementResolver) RenameStatement(ctx context.Context, userID, id, filename string) *AppError {
+	name := strings.TrimSpace(filename)
+	if name == "" {
+		return &AppError{Status: http.StatusBadRequest, Code: "INVALID_NAME", Message: "Statement name cannot be empty."}
+	}
+	if err := r.stmtRepo.Rename(ctx, id, userID, name); err != nil {
+		if errors.Is(err, repository.ErrStatementNotFound) {
+			return &AppError{Status: http.StatusNotFound, Code: "NOT_FOUND", Message: "Statement not found."}
+		}
+		return &AppError{Status: http.StatusInternalServerError, Code: "RENAME_ERROR", Message: "Failed to rename statement."}
+	}
+	return nil
 }
 
 func (r *StatementResolver) GetStatement(ctx context.Context, userID, id string) (*StatementDTO, *AppError) {

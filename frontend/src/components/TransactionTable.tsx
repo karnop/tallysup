@@ -1,13 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { formatINR, TxRow } from "@/lib/accounting";
+import { formatINR, TallyLedger, TxRow } from "@/lib/accounting";
+import { LedgerCombobox } from "./LedgerCombobox";
 
 type QuickFilter = "all" | "suspense" | "mismatches";
 
 interface TransactionTableProps {
   rows: TxRow[];
   invalidCount: number;
+  ledgers?: TallyLedger[];
   onUpdateRow: (id: number, patch: Partial<TxRow>, recompute?: boolean) => void;
   onToggleAll: (checked: boolean) => void;
   onBulkApply: (
@@ -21,6 +23,7 @@ interface TransactionTableProps {
 export function TransactionTable({
   rows,
   invalidCount,
+  ledgers = [],
   onUpdateRow,
   onToggleAll,
   onBulkApply,
@@ -70,7 +73,7 @@ export function TransactionTable({
   }
 
   return (
-    <section className="overflow-hidden rounded-xl border border-border-subtle bg-surface-card shadow-xs">
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface-card shadow-2xs">
       {/* Sticky Toolbar: Quick Filters + Search + Bulk Assign */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-surface-muted/60 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -135,11 +138,10 @@ export function TransactionTable({
 
         {normalizedQuery.length >= 2 && visibleRows.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              list="tally-all-ledgers"
+            <LedgerCombobox
               value={bulkLedger}
-              onChange={(e) => setBulkLedger(e.target.value)}
+              onChange={setBulkLedger}
+              ledgers={ledgers}
               placeholder="Counter-Ledger (e.g. Loan EMI)"
               className="w-44 rounded-lg border border-border-subtle bg-surface-card px-2.5 py-1.5 text-xs text-text-primary focus:border-brand focus:outline-none"
             />
@@ -178,8 +180,8 @@ export function TransactionTable({
         )}
       </div>
 
-      {/* Scrollable Table with Sticky Header */}
-      <div className="max-h-[65vh] overflow-auto">
+      {/* Scrollable Table with Sticky Header (fills remaining height) */}
+      <div className="min-h-0 flex-1 overflow-auto">
         <table className="w-full border-collapse text-left text-xs">
           <thead className="sticky top-0 z-10 border-b border-border-subtle bg-surface-muted text-[11px] uppercase tracking-wider text-text-muted">
             <tr>
@@ -300,13 +302,12 @@ export function TransactionTable({
                     </select>
                   </td>
                   <td className="px-2 py-1">
-                    <input
-                      type="text"
-                      list="tally-all-ledgers"
+                    <LedgerCombobox
                       value={row.counter_ledger}
-                      onChange={(e) =>
-                        onUpdateRow(row.id, { counter_ledger: e.target.value })
+                      onChange={(val) =>
+                        onUpdateRow(row.id, { counter_ledger: val })
                       }
+                      ledgers={ledgers}
                       className="w-36 rounded-md border border-border-subtle bg-surface-card px-2 py-1 text-text-primary focus:border-brand focus:outline-none"
                     />
                   </td>

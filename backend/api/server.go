@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"tallysup-backend/repository"
@@ -63,6 +64,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /statements", s.requireAuth(s.handleListStatements))
 	mux.HandleFunc("GET /statements/{id}", s.requireAuth(s.handleGetStatement))
 	mux.HandleFunc("PUT /statements/{id}", s.requireAuth(s.handleUpdateStatement))
+	mux.HandleFunc("PATCH /statements/{id}/rename", s.requireAuth(s.handleRenameStatement))
 	mux.HandleFunc("DELETE /statements/{id}", s.requireAuth(s.handleDeleteStatement))
 
 	// Auto-Fill Ledger Rules CRUD
@@ -125,12 +127,38 @@ func (s *Server) handleParse(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListStatements(w http.ResponseWriter, r *http.Request) {
 	userID := UserIDFromContext(r.Context())
-	items, appErr := s.statementRes.ListStatements(r.Context(), userID)
+	page, _ := strconv.ParseInt(r.URL.Query().Get("page"), 10, 64)
+	limit, _ := strconv.ParseInt(r.URL.Query().Get("limit"), 10, 64)
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 {
+		limit = 20
+	}
+	res, appErr := s.statementRes.ListStatements(r.Context(), userID, page, limit)
 	if appErr != nil {
 		writeAppError(w, appErr)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"statements": items})
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleRenameStatement(w http.ResponseWriter, r *http.Request) {
+	userID := UserIDFromContext(r.Context())
+	id := r.PathValue("id")
+	var req struct {
+		Filename string `json:"filename"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "INVALID_JSON", "message": "Invalid JSON body."})
+		return
+	}
+	if appErr := s.statementRes.RenameStatement(r.Context(), userID, id, req.Filename); appErr != nil {
+		writeAppError(w, appErr)
+		return
+	}
+	log.Printf("[PATCH /statements/%s/rename] user=%s filename=%q", id, userID, req.Filename)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "renamed", "filename": strings.TrimSpace(req.Filename)})
 }
 
 func (s *Server) handleGetStatement(w http.ResponseWriter, r *http.Request) {
@@ -219,7 +247,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 
 		w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
 		w.Header().Set("Vary", "Origin")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition")
 		if r.Method == http.MethodOptions {
